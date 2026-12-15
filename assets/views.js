@@ -82,7 +82,7 @@ const Views = (() => {
     return `<span class="wave" aria-hidden="true">${bars.map((v,i)=>`<i style="--h:${v}%;--d:-${i%7}00ms"></i>`).join('')}</span>`;
   }
   function home() {
-    return `<div class="intro"><h1>Créer <em>un devis</em></h1><p>Comment souhaitez-vous saisir les détails de l’intervention&nbsp;?</p></div>
+    return `<div class="intro"><h1>Créer un devis</h1><p>Comment souhaitez-vous saisir les détails de l’intervention&nbsp;?</p></div>
       <a class="voice-option" href="#conversation"><div class="signal" aria-hidden="true">${wave()}</div><div class="option-copy"><span class="big-icon">${icon('mic',27)}</span><h2>Audio ou chat</h2><p>Dictez le résumé de l’appel ou écrivez vos réponses.</p><span class="start">Commencer ${icon('right',16)}</span></div></a>
       <a class="form-option" href="#formulaire"><span class="form-icon">${icon('form',25)}</span><span><strong>Formulaire rapide</strong><small>Renseignez directement les informations du devis.</small></span>${icon('right',20)}</a>`;
   }
@@ -110,8 +110,64 @@ const Views = (() => {
   }
   function unitSelect(name,value){const units=['m²','m³','mètre linéaire','unité','heure','jour','passage','forfait','mois'];if(value&&!units.includes(value))units.push(value);return select(name,'Unité *',units.map(v=>`<option value="${esc(v)}" ${v===(value||'m²')?'selected':''}>${esc(v)}</option>`).join(''));}
   const status=s=>`${s.loading?'<p role="status">Lecture des données enregistrées…</p>':''}${s.error?`<p class="error" role="alert">${esc(s.error)}</p>`:''}${s.notice?`<p class="notice" role="status">${esc(s.notice)}</p>`:''}`;
-  function dossiers(s){const d=s.dossierDraft;
-    return `<h1>Dossiers clients</h1><p class="lead">Enregistrez une demande même incomplète. Le chat retrouve ces mêmes dossiers dans toutes les conversations de cet espace.</p>${status(s)}<section class="box">${pdfPanel(s,true)}</section><div class="workspace-grid"><section class="box"><h2>Demandes enregistrées</h2><button class="secondary" data-act="reload">Actualiser</button>${s.dossiers.map(x=>`<article class="pdf-card"><h3>${esc(x.clientName)}</h3><p>${esc(x.prestation)} · ${esc(x.surface||'Surface à préciser')}</p><small>${esc(x.dossierId)}</small><p><button class="secondary" data-edit-dossier="${esc(x.dossierId)}">Compléter ou corriger</button><button class="secondary" data-compose="${esc(x.dossierId)}">Créer un devis</button></p></article>`).join('')||'<p>Aucune demande enregistrée.</p>'}</section><form id="dossier-form" class="box"><h2>${d.dossierId?'Modifier la demande':'Nouvelle demande'}</h2><div class="fields">${input('prenom_client','Prénom',d.prenom_client)}${input('nom_client','Nom ou société *',d.nom_client,'text','required maxlength="160"')}${input('email_client','E-mail du client',d.email_client,'email')}${input('telephone_client','Téléphone du client',d.telephone_client,'tel')}${input('prestation','Prestation demandée *',d.prestation,'text','required maxlength="300"')}${input('surface','Surface (m²)',d.surface)}${input('frequence','Fréquence',d.frequence)}${input('adresse_chantier','Adresse du chantier',d.adresse_chantier)}${input('adresse_facturation','Adresse de facturation',d.adresse_facturation)}${input('notes','Notes',d.notes)}</div><div class="actions"><button type="button" class="secondary" data-act="new-dossier">Nouvelle demande</button><button class="primary" ${s.busy?'disabled':''}>${s.busy?'Enregistrement…':'Enregistrer le dossier'}</button></div></form></div>`;
+  function coming(kind) {
+    const [title,copy] = {
+      mail:['Agent Mail','Retrouvez ici les questions fréquentes auxquelles l’agent Cognalys répond. Vous pourrez enregistrer vos horaires, vos tarifs et vos consignes pour personnaliser ses réponses.'],
+      phone:['Agent Téléphonique','Bientôt, vos clients pourront parler à un agent Cognalys intelligent, disponible 24 h/24 et 7 j/7 pour répondre à leurs questions et recueillir leurs demandes.'],
+      chart:['Rapport','Découvrez bientôt votre activité en un coup d’œil. Vous retrouverez dans un rapport complet vos demandes clients, vos devis et les échanges avec vos agents.']
+    }[kind];
+    return `<section class="box coming ${kind}">
+      <div class="stage" aria-hidden="true">
+        <div class="botPosition"><div class="botBounce"><span class="botRing"></span>
+          <div class="bot"><div class="working"></div><div class="face"><span class="eye"><i></i><b></b></span><span class="eye"><i></i><b></b></span></div></div>
+        </div></div>
+      </div>
+      <span class="soon">${icon(kind,17)}Prochainement</span>
+      <h1>${title}</h1><p>${copy}</p>
+    </section>`;
+  }
+  function search(s,kind,placeholder){
+    return `<div class="list-tools">
+      <label class="find">${icon('search',19)}<input type="search" aria-label="${placeholder}" placeholder="${placeholder}" data-search="${kind}" value="${esc(s[kind]||'')}"></label>
+      <button class="round" type="button" aria-label="Actualiser" title="Actualiser" data-act="reload"></button>
+    </div>`;
+  }
+  function avatar(value){
+    const words=String(value||'').trim().split(/\s+/);
+    const initials=(words[0].slice(0,1)+(words.length>1?words.at(-1).slice(0,1):'')).toUpperCase();
+    const color=Array.from(words.join('')).reduce((n,c)=>n+c.charCodeAt(0),0)%5;
+    return `<span aria-hidden="true" class="avatar tone-${color}">${esc(initials)||icon('file')}</span>`;
+  }
+  function dossiers(s){
+    const d=s.dossierDraft, quotes=s.dossierTab==='quotes';
+    const count=new Set(s.quotes.map(q=>q.quoteId||q.numero)).size;
+    const opened=s.formOpen??Object.values(d).some(Boolean);
+    return `<h1>Dossiers clients</h1>
+      <div class="switcher" role="group" aria-label="Dossiers clients">
+        <button data-list-tab="clients" aria-pressed="${!quotes}">Demandes <span>${s.dossiers.length}</span></button>
+        <button data-list-tab="quotes" aria-pressed="${quotes}">Devis <span>${count}</span></button>
+      </div>${status(s)}
+      ${quotes?pdfPanel(s,'clients'):`
+        <details class="editor" ${opened?'open':''}>
+          <summary>${icon(d.dossierId?'pen':'plus',19)}${d.dossierId?'Modifier la demande':'Nouvelle demande'}${icon('down',18)}</summary>
+          <form id="dossier-form" class="box"><h2>Coordonnées et prestation</h2><div class="fields">${input('prenom_client','Prénom',d.prenom_client)}${input('nom_client','Nom ou société *',d.nom_client,'text','required maxlength="160"')}${input('email_client','E-mail du client',d.email_client,'email')}${input('telephone_client','Téléphone du client',d.telephone_client,'tel')}${input('prestation','Prestation demandée *',d.prestation,'text','required maxlength="300"')}${input('surface','Surface (m²)',d.surface)}${input('frequence','Fréquence',d.frequence)}${input('adresse_chantier','Adresse du chantier',d.adresse_chantier)}${input('adresse_facturation','Adresse de facturation',d.adresse_facturation)}${input('notes','Notes',d.notes)}</div><div class="actions"><button type="button" class="secondary" data-act="new-dossier">Nouvelle demande</button><button class="primary" ${s.busy?'disabled':''}>${s.busy?'Enregistrement…':'Enregistrer le dossier'}</button></div></form>
+        </details>
+        <section data-list="clients" aria-label="Demandes enregistrées">
+          ${search(s,'clientSearch','Client ou prestation…')}
+          <div class="records">${s.dossiers.map(x=>`
+            <article class="record client" data-record>
+              <div class="identity">${avatar(x.clientName)}
+                <div><h2>${esc(x.clientName||'Client à préciser')}</h2><p>${esc(x.prestation||'Prestation à préciser')}</p></div>
+              </div>
+              <div class="meta"><span class="tag ${x.surface?'blue':'amber'}">${esc(x.surface||'Surface à préciser')}</span><span class="reference">${esc(x.dossierId)}</span></div>
+              <div class="row-actions">
+                <button class="secondary" data-edit-dossier="${esc(x.dossierId)}">${icon('pen',16)}Modifier</button>
+                <button class="secondary accent" data-compose="${esc(x.dossierId)}">${icon('plus',17)}Créer un devis</button>
+              </div>
+            </article>`).join('')}</div>
+          <p class="empty" role="status" hidden></p>
+        </section>`}
+    `;
   }
   function catalogSettings(s){const c=s.catalogDraft;
     return `<h2>Désignations et prix</h2><p class="lead">Les tarifs enregistrés ici sont utilisés par le chat et le formulaire. Les PDF déjà créés conservent leurs tarifs.</p>${status(s)}<div class="workspace-grid"><section class="box"><h2>Catalogue enregistré</h2><button class="secondary" data-act="reload">Actualiser</button>${s.catalog.map(c=>`<article class="pdf-card"><h3>${esc(c.label)}</h3><p>${esc(c.description)}</p><p>${money(Math.round(c.price*100))} HT / ${esc(c.unit)} · TVA ${c.vat} % · ${c.active?'Active':'Désactivée'}</p><button class="secondary" data-edit-catalog="${esc(c.id)}">Modifier</button> <button class="secondary" data-delete-catalog="${esc(c.id)}" ${s.busy?'disabled':''}>Supprimer</button></article>`).join('')||'<p>Aucune désignation. Ajoutez vos propres tarifs.</p>'}</section><form id="catalog-form" class="box"><h2>${c.id?'Modifier la désignation':'Ajouter une désignation'}</h2><div class="fields">${input('label','Libellé *',c.label,'text','required maxlength="160"')}${input('description','Description',c.description,'text','maxlength="1000"')}${unitSelect('unit',c.unit)}${input('price','Prix unitaire HT (€) *',c.price,'number','required min="0" max="1000000" step="0.01"')}${input('vat','TVA (%) *',c.vat,'number','required min="0" max="100" step="0.01"')}</div><p><label><input name="active" type="checkbox" ${c.active!==false?'checked':''}> Désignation active</label></p><div class="actions"><button type="button" class="secondary" data-act="new-catalog">Nouvelle désignation</button><button class="primary" ${s.busy?'disabled':''}>Enregistrer</button></div><small>Une désignation déjà utilisée doit être désactivée. La suppression est réservée aux désignations jamais utilisées.</small></form></div>`;
@@ -123,19 +179,62 @@ const Views = (() => {
   function composer(s){const draft=s.quoteDraft,old=s.quotes.find(q=>q.token===draft.token);const ds=s.dossiers;
    return `<h1>${old?'Nouvelle version du devis':'Créer un devis'}</h1><p class="lead">Choisissez un dossier enregistré et les désignations à chiffrer. Chaque correction produit un nouveau PDF.</p>${status(s)}<form id="quote-form" class="box">${old?`<h2>${esc(old.numero)}</h2><p>Modifiez les informations du client et les lignes. Seule la nouvelle version du PDF sera modifiée.</p>`:select('dossierId','Dossier client *','<option value="">Choisir un dossier</option>'+ds.map(d=>`<option value="${esc(d.dossierId)}" ${d.dossierId===draft.dossierId?'selected':''}>${esc(d.clientName+' · '+d.prestation+' · '+d.dossierId.slice(-8))}</option>`).join(''))}<p><a href="#formulaire">Enregistrer ou compléter un dossier</a> · <a href="#parametres">Gérer les désignations</a></p>${old?'<h2>Informations du client</h2>'+clientEditor(draft.client)+'<p>Ces corrections concernent ce devis. Le dossier client reste modifiable dans Dossiers clients.</p>':''}<h2>Prestations et tarifs</h2><div class="line-list">${draft.lines.map((l,i)=>{const frozen=l.lineId;return `<div class="quote-line" data-line="${i}">${frozen?`<div class="fields">${input('label-'+i,'Désignation',l.label,'text','required maxlength="160"')}${input('description-'+i,'Description',l.description,'text','maxlength="1000"')}${unitSelect('unit-'+i,l.unit)}${input('price-'+i,'Prix unitaire HT (€)',l.price,'number','required min="0" max="1000000" step="0.01"')}${input('vat-'+i,'TVA (%)',l.vat,'number','required min="0" max="100" step="0.01"')}</div>`:select('catalog-'+i,'Désignation',`<option value="">Choisir</option>`+s.catalog.filter(c=>c.active).map(c=>`<option value="${esc(c.id)}" ${c.id===l.catalogId?'selected':''}>${esc(c.label+' · '+money(Math.round(c.price*100))+' / '+c.unit)}</option>`).join(''))}${input('quantity-'+i,'Quantité',l.quantity,'number','required min="0.001" max="1000000" step="0.001"')}<button class="secondary" type="button" data-remove-line="${i}">Retirer</button></div>`;}).join('')}</div><button class="secondary" type="button" data-act="add-line">Ajouter une ligne</button>${input('reason','Motif de création ou correction',draft.reason||'','text','maxlength="500"')}<div class="actions"><button class="primary" ${s.busy?'disabled':''}>${s.busy?'Génération…':old?'Générer une nouvelle version':'Générer le PDF chiffré'}</button></div></form>`;
   }
-  function pdfPanel(s,timeline=false){
-    const groups=new Map();for(const q of s.quotes){const id=q.quoteId||q.numero; if(!groups.has(id))groups.set(id,[]);groups.get(id).push(q);}
-    return `<div class="pdf-heading"><h2>Devis de cet espace</h2><button class="secondary" data-act="reload">Actualiser</button></div><p><a href="#devis">Créer un devis</a></p>`+[...groups.entries()].map(([id,versions])=>{
-      versions.sort((a,b)=>b.version-a.version||String(b.createdAt).localeCompare(String(a.createdAt)));
-      const q=versions.find(q=>q.token===s.selectedVersions?.[id])||versions.find(q=>q.current)||versions[0];
-      const head=versions.find(q=>q.current&&!q.conflict);
-      return `<article class="pdf-card"><div class="pdf-heading"><h3>${esc(id)}</h3><span class="demo">${q.conflict?'Conflit à résoudre':q.current?'Version actuelle':'Version antérieure'}</span></div><label>Version du document<select data-quote-version="${esc(id)}">${versions.map(v=>`<option value="${esc(v.token)}" ${v.token===q.token?'selected':''}>Version ${esc(v.version)} · ${esc(new Date(v.createdAt).toLocaleString('fr-FR'))}${v.current?' · actuelle':''}</option>`).join('')}</select></label><p class="quote-summary"><strong>${esc(q.clientName)}</strong> <span>${money(q.htCents)} HT</span> <b>${money(q.ttcCents)} TTC</b></p><p>${q.lines.map(l=>esc(l.label)+' × '+l.quantity).join(' · ')}</p><small>${esc(new Date(q.createdAt).toLocaleString('fr-FR'))} · Brouillon${q.documentType==='estimate'?' · Reçu du formulaire':''}</small>${q.stale?'<p class="notice">Le dossier a changé depuis ce PDF.</p>':''}<div class="pdf-actions">${(CognalysAuth.state.access?.role||'manager')!=='viewer'?`<button class="primary" data-send-quote="${esc(q.token)}">Envoyer par e-mail</button>`:''}<button class="secondary" data-quote-history="${esc(q.token)}">Historique</button><button class="secondary" data-pdf="preview" data-token="${esc(q.token)}" ${s.busy?'disabled':''}>Prévisualiser</button><button class="secondary" data-pdf="download" data-token="${esc(q.token)}" ${s.busy?'disabled':''}>Télécharger</button>${head?`<button class="secondary" data-revise="${esc(head.token)}">Corriger · nouvelle version${q.token!==head.token?' depuis la version actuelle':''}</button>`:''}</div></article>`;
-    }).join('')+(groups.size?'':'<p>Aucun devis enregistré.</p>');
+  function pdfPanel(s,context='chat'){
+    const groups=new Map();
+    for(const q of s.quotes){
+      const id=q.quoteId||q.numero;
+      if(!groups.has(id))groups.set(id,[]);
+      groups.get(id).push(q);
+    }
+    const standalone=context==='page';
+    return `${standalone?'<h1>Devis PDF</h1>'+status(s):''}
+      <section data-list="quotes" aria-label="Devis de cet espace">
+        <div class="list-heading"><h2>${context==='chat'?'Devis de cet espace':'Documents'} <span>${groups.size}</span></h2>
+          <a class="primary" href="#devis">${icon('plus',17)}Créer un devis</a>
+        </div>
+        ${search(s,'quoteSearch','Client ou n° de devis…')}
+        <div class="filters" role="group" aria-label="Montant des devis">
+          <button data-price="all">Tous</button><button data-price="priced">Chiffrés</button><button data-price="pending">À chiffrer</button>
+        </div>
+        <div class="records">${[...groups.entries()].map(([id,versions])=>{
+          versions.sort((a,b)=>b.version-a.version||String(b.createdAt).localeCompare(String(a.createdAt)));
+          const q=versions.find(q=>q.token===s.selectedVersions?.[id])||versions.find(q=>q.current)||versions[0];
+          const head=versions.find(q=>q.current&&!q.conflict);
+          const priced=q.ttcCents!=null;
+          return `<article class="record quote" data-record data-amount="${priced?'priced':'pending'}">
+            <div class="identity">
+              <span class="doc-mark" aria-hidden="true">${icon('file',22)}</span>
+              <div><h3>${esc(q.clientName||'Client à préciser')}</h3>
+              <span class="reference">${esc(id)}</span></div>
+              <div class="amount ${priced?'':'pending'}"><strong>${money(q.ttcCents)}</strong>${priced?'<small>TTC</small>':''}</div>
+            </div>
+            <p class="items">${q.lines.map(l=>esc(l.label)+' × '+esc(l.quantity)).join(' · ')}</p>
+            <div class="meta">
+              <span class="tag ${q.conflict?'red':q.current?'green':'blue'}">${q.conflict?'Conflit à résoudre':q.current?'Version actuelle':'Version antérieure'}</span>
+              <span class="version">V${esc(q.version)}</span>
+              <time>${esc(new Date(q.createdAt).toLocaleDateString('fr-FR'))}</time>
+            </div>
+            ${q.stale?'<p class="notice">Le dossier a changé depuis ce PDF.</p>':''}
+            <div class="record-foot">
+              <button class="secondary" data-pdf="preview" data-token="${esc(q.token)}" ${s.busy?'disabled':''}>Prévisualiser</button>
+              <details data-quote-detail="${esc(id)}" ${s.openQuote===String(id)?'open':''}>
+                <summary>Gérer ${icon('down',17)}</summary>
+                <div class="quote-detail">
+                  <p>${money(q.htCents)} HT · Brouillon${q.documentType==='estimate'?' · Reçu du formulaire':''}</p>
+                  <label>Version du document<select data-quote-version="${esc(id)}">${versions.map(v=>`<option value="${esc(v.token)}" ${v.token===q.token?'selected':''}>Version ${esc(v.version)} · ${esc(new Date(v.createdAt).toLocaleString('fr-FR'))}${v.current?' · actuelle':''}</option>`).join('')}</select></label>
+                  <div class="pdf-actions">${(CognalysAuth.state.access?.role||'manager')!=='viewer'?`<button class="primary" data-send-quote="${esc(q.token)}">Envoyer par e-mail</button>`:''}<button class="secondary" data-quote-history="${esc(q.token)}">Historique</button><button class="secondary" data-pdf="download" data-token="${esc(q.token)}" ${s.busy?'disabled':''}>Télécharger</button>${head?`<button class="secondary" data-revise="${esc(head.token)}">Corriger · nouvelle version${q.token!==head.token?' depuis la version actuelle':''}</button>`:''}</div>
+                </div>
+              </details>
+            </div>
+          </article>`;
+        }).join('')}</div>
+        <p class="empty" role="status" hidden></p>
+      </section>`;
   }
   function login(a,s){
    if(!a.ready)return '<h1>Connexion</h1><p role="status">Chargement de la connexion…</p>';
    if(a.user)return '<h1>Votre compte</h1><section class="box"><p>Connecté : <strong>'+esc(a.user.email)+'</strong></p>'+(a.access?'<p role="status">'+esc(a.access.error||'Accès confirmé.')+'</p><p>Identifiant à communiquer pour activer votre espace :</p><p><code>'+esc(a.user.uid)+'</code></p>':'<p role="status">'+esc(a.problem||'Vérification de votre accès…')+'</p>')+'<div class="actions"><button class="primary" data-act="check-access">Vérifier mon accès</button><button class="secondary" data-act="logout">Se déconnecter</button></div></section>';
-   return '<h1>'+ (s.signup?'Créer <em>votre compte</em>':'Connexion à <em>votre espace</em>')+'</h1><p class="lead">Retrouvez les dossiers, tarifs et devis de votre entreprise sur tous vos appareils.</p><form id="auth-form" class="box">'+(s.error||a.problem?'<p class="error" role="alert">'+esc(s.error||a.problem)+'</p>':'')+input('email','Adresse e-mail','','email','required autocomplete="email"')+input('password','Mot de passe','','password','required minlength="8" autocomplete="'+(s.signup?'new-password':'current-password')+'"')+(s.signup?'<p>Votre espace sera accessible après activation par Cognalys.</p>':'')+'<div class="actions"><button class="primary" '+(s.busy?'disabled':'')+'>'+(s.busy?'Connexion…':s.signup?'Créer mon compte':'Se connecter')+'</button><button class="secondary" type="button" data-act="auth-mode" '+(s.busy?'disabled':'')+'>'+(s.signup?'J’ai déjà un compte':'Créer un compte')+'</button></div></form>';
+   return '<h1>'+ (s.signup?'Créer votre compte':'Connexion à votre espace')+'</h1><p class="lead">Retrouvez les dossiers, tarifs et devis de votre entreprise sur tous vos appareils.</p><form id="auth-form" class="box">'+(s.error||a.problem?'<p class="error" role="alert">'+esc(s.error||a.problem)+'</p>':'')+input('email','Adresse e-mail','','email','required autocomplete="email"')+input('password','Mot de passe','','password','required minlength="8" autocomplete="'+(s.signup?'new-password':'current-password')+'"')+(s.signup?'<p>Votre espace sera accessible après activation par Cognalys.</p>':'')+'<div class="actions"><button class="primary" '+(s.busy?'disabled':'')+'>'+(s.busy?'Connexion…':s.signup?'Créer mon compte':'Se connecter')+'</button><button class="secondary" type="button" data-act="auth-mode" '+(s.busy?'disabled':'')+'>'+(s.signup?'J’ai déjà un compte':'Créer un compte')+'</button></div></form>';
   }
   function workspace(s){const a=CognalysAuth.state;return '<h1>Mon entreprise</h1>'+status(s)+'<section class="box"><h2>'+esc(a.access?.company||'Mon espace')+'</h2><p>Connecté : '+esc(a.user?.email)+'</p><p>Vos dossiers, tarifs et devis restent accessibles après une nouvelle conversation et sur vos autres appareils.</p><button class="secondary" data-act="logout">Se déconnecter</button></section>';}
   function administration(s){
@@ -145,7 +244,7 @@ const Views = (() => {
    const companies=(s.companies||[]).map(c=>'<article class="pdf-card"><h3>'+esc(c.company)+'</h3><p>'+c.memberCount+' membre(s) actif(s)</p><button class="secondary" data-open-company="'+esc(c.scope)+'">Ouvrir la fiche</button></article>').join('')||'<p>Aucune entreprise. Ajoutez-en une ci-dessous pour rattacher des comptes.</p>';
    return '<h1>Administration des entreprises</h1><p class="lead">Gérez les entreprises et les accès de leurs membres.</p>'+status(s)+'<section class="box"><h2>Entreprises</h2>'+companies+'</section><form id="company-form" class="box"><h2>Ajouter une entreprise</h2><div class="fields">'+input('new-company','Nom de l’entreprise *','','text','required maxlength="160"')+'</div><button class="primary" '+(s.busy?'disabled':'')+'>Créer l’entreprise</button></form><div class="pdf-heading"><h2>Comptes membres</h2><button class="secondary" data-act="reload-admin">Actualiser</button></div>'+s.members.map(m=>'<article class="box" data-member="'+esc(m.uid)+'"><h3>'+esc(m.email||m.uid)+'</h3><p>État : '+esc({pending:'En attente',approved:'Actif',suspended:'Suspendu',rejected:'Refusé'}[m.status]||m.status)+'</p><p>Entreprise actuelle : <strong class="'+(m.scope?'':'company-none')+'">'+esc(companyName(m)||'Aucune')+'</strong></p>'+(m.uid==='TJFfqZBnzyfgpZRNmKGDwWnUltP2'?'<p>Compte propriétaire</p>':'<div class="actions"><button class="primary" data-company-link="'+esc(m.uid)+'">'+(m.scope?'Modifier l’entreprise rattachée':'Rattacher une entreprise')+'</button>'+(m.active?'<button class="secondary" data-admin-action="suspend" data-uid="'+esc(m.uid)+'">Suspendre l’accès</button>':'')+(m.status==='pending'?'<button class="secondary" data-admin-action="reject" data-uid="'+esc(m.uid)+'">Refuser l’inscription</button>':'')+'</div>')+'</article>').join('');
   }
-  return {home,conversation,dossiers,settings,composer,pdfPanel,workspace,status,login,administration};
+  return {home,coming,conversation,dossiers,settings,composer,pdfPanel,workspace,status,login,administration};
 })();
 
 

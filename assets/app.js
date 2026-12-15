@@ -43,19 +43,21 @@
  function toast(text){const el=document.querySelector('#toast');el.textContent=text;el.classList.add('visible');clearTimeout(toastClock);toastClock=setTimeout(()=>el.classList.remove('visible'),4000);}
  function render(focus=false){
   const account=CognalysAuth.state;const adminNav=document.querySelector('#admin-nav');if(adminNav){adminNav.hidden=!account.access?.isAdmin;adminNav.style.display=account.access?.isAdmin?'':'none';}
-  // Presentation state for the responsive navigation; routes and permissions stay unchanged.
+  // État visuel de la navigation mobile et de la barre latérale.
   const route=location.hash.slice(1)||'accueil';
   const navRoute=({dossiers:'formulaire',verification:'formulaire',devis:'devis-pdf',espace:'parametres'})[route]||route;
   document.querySelectorAll('.top nav a').forEach(link=>{
    if(link.hash==='#'+navRoute)link.setAttribute('aria-current','page');
    else link.removeAttribute('aria-current');
   });
+  document.querySelector('.more').classList.toggle('selected',!!document.querySelector('.extra-nav [aria-current]'));
   if(!account.ready||!account.user||!account.access?.authorized){main.innerHTML=Views.login(account,s);document.title='Connexion · Cognalys Intelligence';return;}
-  const hash=location.hash.slice(1)||'accueil';page=hash==='verification'?'formulaire':hash;
+  page=route==='verification'?'formulaire':route;
   if(page!=='conversation')cancelCapture();
-  const views={accueil:Views.home,conversation:Views.conversation,formulaire:Views.dossiers,dossiers:Views.dossiers,parametres:Views.settings,devis:Views.composer,'devis-pdf':x=>'<h1>Devis PDF</h1>'+Views.status(x)+'<section class="box">'+Views.pdfPanel(x)+'</section>',espace:Views.settings,administration:Views.administration};
+  const views={'agent-mail':()=>Views.coming('mail'),'agent-telephonique':()=>Views.coming('phone'),rapport:()=>Views.coming('chart'),accueil:Views.home,conversation:Views.conversation,formulaire:Views.dossiers,dossiers:Views.dossiers,parametres:Views.settings,devis:Views.composer,'devis-pdf':x=>Views.pdfPanel(x,'page'),espace:Views.settings,administration:Views.administration};
   main.innerHTML=(views[page]||Views.home)(s);if(s.draftSaved)main.insertAdjacentHTML('afterbegin','<p class="company-help" role="status">Brouillon enregistré sur cet appareil · conservé 7 jours.</p>');const role=account.access?.role||'manager';if(role!=='manager')main.querySelectorAll('#presentation-form,#catalog-form').forEach(f=>{f.querySelectorAll('input,select,textarea,button').forEach(el=>el.disabled=true);});if(role!=='manager')main.querySelectorAll('[data-delete-catalog],[data-edit-catalog]').forEach(el=>el.disabled=true);if(role==='viewer')main.querySelectorAll('[data-revise],[data-compose],[data-edit-dossier]').forEach(el=>el.disabled=true);if(role==='viewer')main.querySelectorAll('#dossier-form,#quote-form').forEach(f=>f.querySelectorAll('input,select,textarea,button').forEach(el=>el.disabled=true));
   if(page==='conversation')main.insertAdjacentHTML('beforeend','<button class="reset" data-act="new-chat" '+(s.pending?'disabled':'')+'>Nouvelle conversation</button><section class="box">'+Views.pdfPanel(s)+'</section>');
+  main.querySelectorAll('[data-list]').forEach(filterList);
   document.title=(main.querySelector('h1')?.textContent||'Cognalys')+' · Cognalys Intelligence';if(focus){window.scrollTo(0,0);main.focus({preventScroll:true});}
  }
  async function reloadAdmin(){if(!CognalysAuth.state.access?.isAdmin)return;const state=s;try{const r=await QuoteAPI.call(state.sessionId,'admin.list');if(s===state){state.members=r.members||[];state.companies=r.companies||[];render();}}catch(e){if(s===state){state.error=e.message;render();}}}
@@ -187,11 +189,84 @@
     }
   }
 
+ // Navigation compacte : les liens sont repris depuis la barre latérale
+ // après application des permissions par render().
+ const more=document.querySelector('.more');
+ const menu=document.querySelector('#more-menu');
+ more.addEventListener('click',()=>{
+   const links=menu.querySelector('.menu-links');
+   links.replaceChildren();
+   document.querySelectorAll('.extra-nav a:not([hidden])').forEach(link=>{
+     const copy=link.cloneNode(true);
+     copy.removeAttribute('id');
+     links.append(copy);
+   });
+   menu.showModal();
+ });
+ menu.addEventListener('click',event=>{
+   if(event.target===menu||event.target.closest('button,a'))menu.close();
+ });
+ window.addEventListener('hashchange',()=>menu.close());
+ CognalysAuth.subscribe(()=>menu.close());
+ function revealForm(){
+   const editor=main.querySelector('.editor');
+   editor?.scrollIntoView({block:'start'});
+   editor?.querySelector('summary')?.focus({preventScroll:true});
+ }
+ function filterList(list){
+   const fold=value=>value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+   const query=fold(list.querySelector('[data-search]').value);
+   const price=s.priceFilter||'all';
+   list.querySelectorAll('[data-price]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.price===price)));
+   const rows=list.querySelectorAll('[data-record]');
+   let count=0;
+   for(const row of rows){
+     const matches=!query||[...row.querySelectorAll('h2,h3,.reference,.items,.identity p,.meta,.amount')].some(node=>fold(node.textContent).includes(query));
+     row.hidden=!matches||Boolean(row.dataset.amount&&price!=='all'&&row.dataset.amount!==price);
+     if(!row.hidden)count++;
+   }
+   const empty=list.querySelector('.empty');
+   empty.hidden=count>0||s.loading;
+   empty.textContent=rows.length?'Aucun résultat. Essayez un autre nom ou un autre filtre.':list.dataset.list==='clients'?'Aucune demande enregistrée.':'Aucun devis enregistré.';
+ }
+ main.addEventListener('input',event=>{
+   const input=event.target;
+   if(!input.dataset.search)return;
+   s[input.dataset.search]=input.value;
+   filterList(input.closest('[data-list]'));
+ });
+ main.addEventListener('toggle',event=>{
+   const detail=event.target;
+   if(detail.matches('.editor'))s.formOpen=detail.open;
+   if(detail.hasAttribute('data-quote-detail')){
+     if(detail.open){
+       s.openQuote=detail.dataset.quoteDetail;
+       main.querySelectorAll('[data-quote-detail][open]').forEach(other=>{if(other!==detail)other.open=false;});
+     }else if(s.openQuote===detail.dataset.quoteDetail)s.openQuote=null;
+   }
+ },true);
+
  function newConversation(){cancelCapture();for(const url of new Set([s.clip?.url,...s.messages.map(m=>m.audioUrl)]))if(url)URL.revokeObjectURL(url);QuotePDF.closePreview();s=fresh(startSession(true));render();reload();}
  window.addEventListener('pagehide',cancelCapture);
  function captureFields(){const pf=main.querySelector('#presentation-form');if(pf)Object.assign(s.presentationDraft,Object.fromEntries(new FormData(pf)));const f=main.querySelector('#dossier-form');if(f)Object.assign(s.dossierDraft,Object.fromEntries(new FormData(f)));const c=main.querySelector('#catalog-form');if(c){Object.assign(s.catalogDraft,Object.fromEntries(new FormData(c)));s.catalogDraft.active=c.elements.active.checked;}const q=main.querySelector('#quote-form');if(q){if(q.elements.dossierId)s.quoteDraft.dossierId=q.elements.dossierId.value;s.quoteDraft.reason=q.elements.reason.value;if(s.quoteDraft.client)for(const k of Object.keys(s.quoteDraft.client)){const el=q.elements['client-'+k];if(el)s.quoteDraft.client[k]=el.value;}for(const [i,l] of s.quoteDraft.lines.entries()){if(!l.lineId)l.catalogId=q.elements['catalog-'+i].value;l.quantity=q.elements['quantity-'+i].value;if(l.lineId)for(const k of ['label','description','unit','price','vat'])l[k]=q.elements[k+'-'+i].value;}}}
  document.addEventListener('input',e=>{if(e.target.id==='answer')s.draft=e.target.value;else captureFields();if(typeof Drafts!=='undefined'&&e.target.closest('#dossier-form,#catalog-form,#presentation-form,#quote-form,#chat-form'))s.draftSaved=Drafts.save(CognalysAuth.state,s);});
- document.addEventListener('change',async e=>{if(e.target.dataset.quoteVersion){s.selectedVersions[e.target.dataset.quoteVersion]=e.target.value;render();return;}if(e.target.id==='company-logo'){const state=s;const file=e.target.files[0];if(!file)return;captureFields();try{if(!['image/png','image/jpeg'].includes(file.type)||file.size>256000)throw Error('Choisissez un logo PNG ou JPEG de 250 Ko maximum.');const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(Error('Lecture du logo impossible.'));reader.readAsDataURL(file);});if(s!==state)return;state.presentationDraft.logo=data;state.error='';}catch(err){if(s!==state)return;state.error=err.message;}render();return;}if(e.target.id==='history-toggle'){s.history=e.target.checked;render();}else captureFields();});
+ document.addEventListener('change',async e=>{if(e.target.dataset.quoteVersion){s.selectedVersions[e.target.dataset.quoteVersion]=e.target.value;
+    const id=e.target.dataset.quoteVersion;
+    s.openQuote=id;
+    render();
+    const select=main.querySelector('[data-quote-version="'+CSS.escape(id)+'"]');
+    const card=select?.closest('[data-record]');
+    if(card?.hidden){
+      if(card.dataset.amount!==s.priceFilter)s.priceFilter='all';
+      const list=card.closest('[data-list]');
+      filterList(list);
+      if(card.hidden){
+        list.querySelector('[data-search]').value=s.quoteSearch='';
+        filterList(list);
+      }
+    }
+    select?.focus({preventScroll:true});
+    return;}if(e.target.id==='company-logo'){const state=s;const file=e.target.files[0];if(!file)return;captureFields();try{if(!['image/png','image/jpeg'].includes(file.type)||file.size>256000)throw Error('Choisissez un logo PNG ou JPEG de 250 Ko maximum.');const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(Error('Lecture du logo impossible.'));reader.readAsDataURL(file);});if(s!==state)return;state.presentationDraft.logo=data;state.error='';}catch(err){if(s!==state)return;state.error=err.message;}render();return;}if(e.target.id==='history-toggle'){s.history=e.target.checked;render();}else captureFields();});
  document.addEventListener('click',e=>{
   if(e.target.closest('.skip')){e.preventDefault();main.focus();return;}
   const el=e.target.closest('button');if(!el||s.busy)return;
@@ -202,7 +277,9 @@
   if(el.dataset.companyLink){if(!CognalysAuth.state.access?.isAdmin)return;const m=s.members.find(m=>m.uid===el.dataset.companyLink);if(!m)return;const state=s;CompanyLink.open({member:m,companies:s.companies||[],sessionId:s.sessionId,onSaved:async()=>{if(s!==state)return;state.notice='Entreprise rattachée avec succès.';await reloadAdmin();main.querySelector('[data-company-link="'+CSS.escape(m.uid)+'"]')?.focus();}});return;}
   if(el.dataset.adminAction){if(!CognalysAuth.state.access?.isAdmin)return;const m=s.members.find(m=>m.uid===el.dataset.uid);if(!m)return;operation(async()=>{await QuoteAPI.call(s.sessionId,'admin.'+el.dataset.adminAction,{uid:m.uid,updatedAt:m.updatedAt});s.notice='Modification d’accès confirmée par le serveur.';await reloadAdmin();});return;}
   if(el.dataset.pdf){const q=s.quotes.find(q=>q.token===el.dataset.token);if(q)operation(()=>QuotePDF.action(s.sessionId,q,el.dataset.pdf));return;}
-  if(el.dataset.editDossier){s.dossierDraft={...s.dossiers.find(d=>d.dossierId===el.dataset.editDossier)};render();return;}
+  if(el.dataset.listTab){s.dossierTab=el.dataset.listTab;render();main.querySelector('[data-list-tab][aria-pressed=true]')?.focus({preventScroll:true});return;}
+  if(el.dataset.price){s.priceFilter=el.dataset.price;filterList(el.closest('[data-list]'));return;}
+  if(el.dataset.editDossier){s.dossierDraft={...s.dossiers.find(d=>d.dossierId===el.dataset.editDossier)};s.formOpen=true;render();revealForm();return;}
   if(el.dataset.editCatalog){s.catalogDraft={...s.catalog.find(c=>c.id===el.dataset.editCatalog)};render();return;}
   if(el.dataset.deleteCatalog){const c=s.catalog.find(c=>c.id===el.dataset.deleteCatalog);operation(async()=>{await QuoteAPI.call(s.sessionId,'catalog.delete',{id:c.id,revision:c.revision});s.notice='Suppression confirmée par le serveur.';if(s.catalogDraft.id===c.id)s.catalogDraft={};await reload();});return;}
   if(el.dataset.compose){s.quoteDraft={dossierId:el.dataset.compose,lines:[{catalogId:'',quantity:''}]};go('devis');return;}
@@ -216,7 +293,7 @@
    case 'auth-mode':s.signup=!s.signup;s.error='';render();break;
    case 'reload-admin':reloadAdmin();break;
    case 'reload':s.error='';reload();break;
-   case 'new-dossier':s.dossierDraft={};render();break;
+   case 'new-dossier':s.dossierDraft={};s.formOpen=true;render();revealForm();break;
    case 'new-catalog':s.catalogDraft={};render();break;
    case 'add-line':captureFields();s.quoteDraft.lines.push({catalogId:'',quantity:''});render();break;
    case 'new-chat':if(!s.pending)newConversation();break;
