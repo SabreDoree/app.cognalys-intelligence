@@ -40,13 +40,13 @@ const Shortcuts=(()=>{
   dialog.innerHTML=`<form><h2 id="shortcuts-title">Votre accueil, à votre façon</h2><p>Choisissez les actions à retrouver sur tous vos appareils.</p><div class="quick-choices">${available().map(([id,label,desc,icon,tone])=>`<label><span class="quick-icon ${tone}">${Icons.svg(icon,21)}</span><span>${label}<small>${desc}</small></span><input type="checkbox" name="shortcut" value="${id}" ${selected.includes(id)?'checked':''}></label>`).join('')}</div><p role="alert" class="error" hidden></p><div class="actions"><button type="button" class="secondary" data-shortcuts-cancel>Annuler</button><button class="primary">Enregistrer</button></div></form>`;
   dialog.querySelector('[data-shortcuts-cancel]').onclick=()=>{dialog.close();read();};
   dialog.querySelector('form').onsubmit=async e=>{
-   e.preventDefault();const uid=identity(),form=e.currentTarget,ids=[...form.querySelectorAll('input:checked')].map(e=>e.value);
+   e.preventDefault();const ticket=epoch,uid=identity(),form=e.currentTarget,ids=[...form.querySelectorAll('input:checked')].map(e=>e.value);
    form.querySelectorAll('button,input').forEach(e=>e.disabled=true);form.querySelector('.primary').textContent='Enregistrement…';
    try{const r=await QuoteAPI.call(crypto.randomUUID(),'preferences.save',{shortcuts:ids,revision});
-    if(owner!==uid||identity()!==uid)return;
+    if(owner!==uid||identity()!==uid||epoch!==ticket)return;
     if(!valid(r.shortcuts))throw Error('Réponse invalide.');
     selected=r.shortcuts;revision=r.revision;ready=true;dialog.close();refresh();
-   }catch(e){if(owner!==uid||identity()!==uid)return;const msg=form.querySelector('[role=alert]');msg.hidden=false;msg.textContent='Enregistrement impossible. Vos choix restent ouverts. Réessayez ou annulez pour recharger.';}
+   }catch(e){if(owner!==uid||identity()!==uid||epoch!==ticket)return;const msg=form.querySelector('[role=alert]');msg.hidden=false;msg.textContent='Enregistrement impossible. Vos choix restent ouverts. Réessayez ou annulez pour recharger.';}
    finally{form.querySelectorAll('button,input').forEach(e=>e.disabled=false);form.querySelector('.primary').textContent='Enregistrer';}
   };
   dialog.showModal();
@@ -54,5 +54,6 @@ const Shortcuts=(()=>{
  document.addEventListener('click',e=>{if(e.target.closest('[data-shortcuts-edit]'))open();if(e.target.closest('[data-shortcuts-retry]'))read();});
  CognalysAuth.subscribe(()=>{const uid=identity();if(uid!==owner){epoch++;owner=uid;loading=false;ready=false;selected=defaults.slice();revision=null;error='';dialog?.close();if(uid)read();}});
  window.addEventListener('hashchange',()=>{if((location.hash==='#accueil'||!location.hash)&&identity()&&!dialog?.open)read();});
+ document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&(!location.hash||location.hash==='#accueil')&&!dialog?.open)read();});
  return {view,read};
 })();

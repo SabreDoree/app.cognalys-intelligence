@@ -1,0 +1,15 @@
+const {preferences,preferenceState,preferenceScope}=require('../n8n/preferences.cjs'),assert=require('node:assert/strict'),{randomUUID}=require('node:crypto');
+const rows=[],req={actor:{uid:'alice',role:'viewer'},scope:preferenceScope('alice'),command:'preferences.get',params:{},requestId:randomUUID()};
+assert.equal(preferences(req,rows,randomUUID()).result.shortcuts,null);
+req.command='preferences.save';req.params={shortcuts:['rapport','agent-mail'],revision:null};
+const a=preferences(req,rows,randomUUID()),b=preferences({...req,requestId:randomUUID(),params:{shortcuts:['devis'],revision:null}},rows,randomUUID());
+rows.push({...a.event,id:1},{...b.event,id:2});
+assert.deepEqual(preferenceState('alice',rows).shortcuts,['rapport','agent-mail']);
+assert.equal(preferenceState('bob',rows).shortcuts,null);
+assert.throws(()=>preferences({...req,scope:'company'},rows,randomUUID()));
+assert.throws(()=>preferences({...req,requestId:randomUUID()},rows,randomUUID()));
+assert.equal(preferences(req,rows,randomUUID()).result.revision,a.result.revision);
+for(const ids of [['bad'],['rapport','rapport'],{},null])assert.throws(()=>preferences({...req,params:{shortcuts:ids}},rows,randomUUID()));
+const c=preferences({...req,requestId:randomUUID(),params:{shortcuts:[],revision:a.result.revision}},rows,randomUUID());rows.push({...c.event,id:3});
+assert.deepEqual(preferenceState('alice',rows).shortcuts,[]);
+console.log('OK — isolation UID, lecture seule, vide, validation, révision, concurrence et rejeu.');
