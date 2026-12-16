@@ -322,6 +322,7 @@
   const a=CognalysAuth.state;const current=a.user?.uid+'|'+(a.access?.authorized?a.access.scope:'');
   if(current!==signedIdentity){cancelCapture();QuotePDF.closePreview();for(const m of s.messages)if(m.audioUrl)URL.revokeObjectURL(m.audioUrl);if(s.clip)URL.revokeObjectURL(s.clip.url);const uid=a.user?.uid||'';s=fresh(startSession(knownUser!==uid));if(a.access?.authorized&&typeof Drafts!=='undefined')s.pendingRestore=Drafts.restore(a);knownUser=uid;try{sessionStorage.setItem('cognalys.account.uid',uid);}catch{}signedIdentity=current;render();if(a.access?.authorized){reload();if(location.hash==='#administration')reloadAdmin();}}else render();
  });
+ document.addEventListener('shortcutschange',()=>{if(!location.hash||location.hash==='#accueil')render();});
  render();
 })();
 
