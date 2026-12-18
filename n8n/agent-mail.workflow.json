@@ -12,7 +12,7 @@
         "path": "cognalys/v2/mail/connect",
         "responseMode": "lastNode",
         "options": {
-          "allowedOrigins": "https://app.cognalys-intelligence.fr",
+          "allowedOrigins": "https://sabredoree.github.io,https://app.cognalys-intelligence.fr",
           "responseHeaders": {
             "entries": [
               {
