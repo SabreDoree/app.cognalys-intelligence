@@ -7,7 +7,7 @@ const connections=node({type:'n8n-nodes-base.httpRequest',version:4.2,config:{na
  authentication:'genericCredentialType',genericAuthType:'httpHeaderAuth',url:'https://api.nango.dev/connections',sendQuery:true,
  queryParameters:{parameters:[{name:'tags[application]',value:'cognalys-mail'},{name:'limit',value:'100'}]},
  options:{timeout:15000,redirect:{redirect:{followRedirects:false}},response:{response:{fullResponse:true,neverError:true,responseFormat:'json'}},
- pagination:{pagination:{paginationMode:'updateAParameterInEachRequest',parameters:{parameters:[{name:'page',value:expr("{{ $pageCount + 1 }}")}]},paginationCompleteWhen:'other',completeExpression:expr("{{ ($response.body.connections || []).length < 100 }}"),limitPagesFetched:true,maxRequests:10}}}
+ pagination:{pagination:{paginationMode:'updateAParameterInEachRequest',parameters:{parameters:[{name:'page',value:expr("{{ $pageCount }}")}]},paginationCompleteWhen:'other',completeExpression:expr("{{ ($response.body.connections || []).length < 100 }}"),limitPagesFetched:true,maxRequests:10}}}
 }}});
 const choose=node({type:'n8n-nodes-base.code',version:2,config:{name:'Une boîte par entreprise',parameters:{jsCode:`
 const pages=$input.all(),members=$('Lire les responsables actifs').all().map(i=>i.json);
