@@ -108,7 +108,7 @@ const Views = (() => {
   const status=s=>`${s.loading?'<p role="status">Lecture des données enregistrées…</p>':''}${s.error?`<p class="error" role="alert">${esc(s.error)}</p>`:''}${s.notice?`<p class="notice" role="status">${esc(s.notice)}</p>`:''}`;
   function coming(kind) {
     const [title,copy] = {
-      mail:['Agent Mail','Retrouvez ici les questions fréquentes auxquelles l’agent Cognalys répond. Vous pourrez enregistrer vos horaires, vos tarifs et vos consignes pour personnaliser ses réponses.'],
+      mail:['Agent Mail','Associez la boîte Gmail professionnelle de votre entreprise. Vous choisirez le compte et vérifierez les autorisations dans Google.'],
       phone:['Agent Téléphonique','Bientôt, vos clients pourront parler à un agent Cognalys intelligent, disponible 24 h/24 et 7 j/7 pour répondre à leurs questions et recueillir leurs demandes.'],
       chart:['Rapport','Découvrez bientôt votre activité en un coup d’œil. Vous retrouverez dans un rapport complet vos demandes clients, vos devis et les échanges avec vos agents.']
     }[kind];
@@ -118,8 +118,9 @@ const Views = (() => {
           <div class="bot"><div class="working"></div><div class="face"><span class="eye"><i></i><b></b></span><span class="eye"><i></i><b></b></span></div></div>
         </div></div>
       </div>
-      <span class="soon">${icon(kind,17)}Prochainement</span>
+      <span class="soon">${icon(kind,17)}${kind==='mail'?'Gmail via Nango':'Prochainement'}</span>
       <h1>${title}</h1><p>${copy}</p>
+      ${kind==='mail'?AgentMail.controls():''}
     </section>`;
   }
   function search(s,kind,placeholder){
@@ -242,6 +243,3 @@ const Views = (() => {
   }
   return {home,coming,conversation,dossiers,settings,composer,pdfPanel,workspace,status,login,administration};
 })();
-
-
-

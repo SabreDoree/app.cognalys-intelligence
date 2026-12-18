@@ -1,0 +1,374 @@
+{
+  "name": "COGNALYS V2 - Agent Mail - Connexion Gmail via Nango",
+  "active": false,
+  "nodes": [
+    {
+      "name": "Agent Mail",
+      "id": "ad318db1-6562-414c-ae3f-f997ecfcf000",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "cognalys/v2/mail/connect",
+        "responseMode": "lastNode",
+        "options": {
+          "allowedOrigins": "https://app.cognalys-intelligence.fr",
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        },
+        "responseData": "firstEntryJson"
+      },
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "fbcd51d5-3d3d-44cf-84e3-1d3d40912a2c"
+    },
+    {
+      "name": "Accès Firebase",
+      "id": "ad318db1-6562-414c-ae3f-f997ecfcf001",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "parameters": {
+        "source": "database",
+        "mode": "once",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "u3VnqXbcfWf0Ea2d"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "idToken": "={{ typeof $json.body.idToken === \"string\" ? $json.body.idToken : \"\" }}"
+          },
+          "schema": [
+            {
+              "id": "idToken",
+              "displayName": "idToken",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "position": [
+        225,
+        0
+      ]
+    },
+    {
+      "name": "Autoriser le responsable",
+      "id": "ad318db1-6562-414c-ae3f-f997ecfcf002",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const a=$input.first().json;\nconst action=$('Agent Mail').first().json.body?.action;\nif ($('Agent Mail').first().json.body?.expectedScope!==a.scope || a.authenticated!==true || a.authorized!==true || a.role!=='manager' ||\n    typeof a.uid!=='string' || !a.uid || typeof a.scope!=='string' || !/^[a-f0-9]{64}$/.test(a.scope) ||\n    !['status','connect'].includes(action)) return [{json:{ok:false,error:'Accès refusé.'}}];\nreturn [{json:{allowed:true,action,scope:a.scope,uid:a.uid}}];"
+      },
+      "position": [
+        450,
+        0
+      ]
+    },
+    {
+      "name": "Accès autorisé ?",
+      "id": "ad318db1-6562-414c-ae3f-f997ecfcf003",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.allowed === true }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        675,
+        0
+      ]
+    },
+    {
+      "name": "Lister les boîtes",
+      "id": "ad318db1-6562-414c-ae3f-f997ecfcf004",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "url": "https://api.nango.dev/connections",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "tags[organization_id]",
+              "value": "={{ $json.scope }}"
+            },
+            {
+              "name": "tags[application]",
+              "value": "cognalys-mail"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 12000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "position": [
+        900,
+        0
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "name": "Vérifier le rattachement",
+      "id": "ad318db1-6562-414c-ae3f-f997ecfcf005",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const {scope,uid,action}=$('Autoriser le responsable').first().json;\nconst r=$input.first().json;\nconst list=r.body?.connections;\nconst fail=[{json:{ok:false,error:'Vérification de la boîte impossible.'}}];\nif (r.statusCode!==200 || !Array.isArray(list) || r.body.next_cursor ||\n    list.some(c=>c?.tags?.organization_id!==scope || c.tags.application!=='cognalys-mail' || c.provider_config_key!=='google-mail' || !c.connection_id)) return fail;\nif (list.length>1 || list[0]?.errors?.length) return fail;\nif (list.length || action==='status') return [{json:{ok:true,connected:list.length===1}}];\nreturn [{json:{create:true,payload:{allowed_integrations:['google-mail'],tags:{end_user_id:uid,organization_id:scope,application:'cognalys-mail'}}}}];"
+      },
+      "position": [
+        1125,
+        0
+      ]
+    },
+    {
+      "name": "Ouvrir Nango ?",
+      "id": "ad318db1-6562-414c-ae3f-f997ecfcf006",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.create === true }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "position": [
+        1350,
+        0
+      ]
+    },
+    {
+      "name": "Créer la session",
+      "id": "ad318db1-6562-414c-ae3f-f997ecfcf007",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "method": "POST",
+        "url": "https://api.nango.dev/connect/sessions",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.payload }}",
+        "options": {
+          "timeout": 12000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "position": [
+        1575,
+        0
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "name": "Retourner le lien temporaire",
+      "id": "ad318db1-6562-414c-ae3f-f997ecfcf008",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const r=$input.first().json;\nconst link=r.body?.data?.connect_link;\nif (![200,201].includes(r.statusCode) || typeof link!=='string' || !/^https:\\/\\/(connect|app|api)\\.nango\\.dev\\/\\S+$/.test(link)) return [{json:{ok:false,error:'Connexion temporairement indisponible.'}}];\nreturn [{json:{ok:true,connected:false,connectLink:link}}];"
+      },
+      "position": [
+        1800,
+        0
+      ]
+    },
+    {
+      "name": "Refus ou état",
+      "id": "ad318db1-6562-414c-ae3f-f997ecfcf009",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const result=$input.first().json;\nreturn [{json:result.ok===true?{ok:true,connected:result.connected===true}:{ok:false,error:'Connexion non disponible pour ce compte.'}}];"
+      },
+      "position": [
+        1350,
+        250
+      ]
+    }
+  ],
+  "connections": {
+    "Agent Mail": {
+      "main": [
+        [
+          {
+            "node": "Accès Firebase",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Accès Firebase": {
+      "main": [
+        [
+          {
+            "node": "Autoriser le responsable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Autoriser le responsable": {
+      "main": [
+        [
+          {
+            "node": "Accès autorisé ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Accès autorisé ?": {
+      "main": [
+        [
+          {
+            "node": "Lister les boîtes",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Refus ou état",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lister les boîtes": {
+      "main": [
+        [
+          {
+            "node": "Vérifier le rattachement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Vérifier le rattachement": {
+      "main": [
+        [
+          {
+            "node": "Ouvrir Nango ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ouvrir Nango ?": {
+      "main": [
+        [
+          {
+            "node": "Créer la session",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Refus ou état",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Créer la session": {
+      "main": [
+        [
+          {
+            "node": "Retourner le lien temporaire",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": false,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveExecutionProgress": false,
+    "callerPolicy": "none"
+  }
+}
