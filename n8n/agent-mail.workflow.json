@@ -126,12 +126,16 @@
               "value": "={{ $json.scope }}"
             },
             {
+              "name": "tags[end_user_id]",
+              "value": "={{ $json.uid }}"
+            },
+            {
               "name": "tags[application]",
               "value": "cognalys-mail"
             },
             {
               "name": "limit",
-              "value": "2"
+              "value": "100"
             }
           ]
         },
@@ -163,7 +167,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "parameters": {
-        "jsCode": "const {scope,uid,action}=$('Autoriser le responsable').first().json;\nconst r=$input.first().json;\nconst list=r.body?.connections;\nconst fail=[{json:{ok:false,error:'Vérification de la boîte impossible.'}}];\nif (r.statusCode!==200 || !Array.isArray(list) ||\n    list.some(c=>c?.tags?.organization_id!==scope || c.tags.application!=='cognalys-mail' || c.provider_config_key!=='google-mail' || !c.connection_id)) return fail;\nif (list.length>1 || list[0]?.errors?.length) return fail;\nif (list.length || action==='status') return [{json:{ok:true,connected:list.length===1}}];\nreturn [{json:{create:true,payload:{allowed_integrations:['google-mail'],tags:{end_user_id:uid,organization_id:scope,application:'cognalys-mail'}}}}];"
+        "jsCode": "const {scope,uid,action}=$('Autoriser le responsable').first().json;\nconst r=$input.first().json;\nconst list=r.body?.connections;\nconst fail=[{json:{ok:false,error:'Vérification de la boîte impossible.'}}];\nif (r.statusCode!==200 || !Array.isArray(list) ||\n    list.some(c=>c?.tags?.organization_id!==scope || c.tags.end_user_id!==uid || c.tags.application!=='cognalys-mail' || c.provider_config_key!=='google-mail' || !c.connection_id)) return fail;\nif (list.length===100 || list.some(c=>c?.errors?.length)) return fail;\nif (list.length || action==='status') return [{json:{ok:true,connected:list.length>0}}];\nreturn [{json:{create:true,payload:{allowed_integrations:['google-mail'],tags:{end_user_id:uid,organization_id:scope,application:'cognalys-mail'}}}}];"
       },
       "position": [
         1125,
