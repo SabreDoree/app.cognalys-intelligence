@@ -127,7 +127,7 @@ const AgentMail = (() => {
   }
   function options(c){
     const row=(key,label,help)=>'<div class="am-row"><label><input type="checkbox" name="'+key+'" '+(c[key]?'checked':'')+'> '+label+'</label>'+info(help)+'</div>';
-    return `<details class="am-box"><summary>Autorisations et rédaction</summary>
+    return `<details class="am-box"><summary>Autorisations, mémoire et rédaction</summary>
       <form data-am-form>
       ${row('prepare','Préparer les devis en brouillon','Le devis est créé après réception des prestations, quantités, adresses et téléphone. Si vous décochez cette option, les demandes restent visibles dans le rapport.')}
       ${row('reply','Préparer un accusé de réception dans Gmail','L’agent rédige un accusé de réception pour une demande ou des précisions. Vous vérifiez le brouillon dans Gmail et décidez de l’envoyer.')}
@@ -138,6 +138,10 @@ const AgentMail = (() => {
       <p>En mode automatique, l’agent poursuit l’échange tant que le client apporte des précisions. Il demande seulement ce qui manque et vous laisse la main si la réponse est ambiguë ou répétitive. Les réglages s’appliquent aux nouveaux messages et annulent les questions en attente.</p>
       <div class="am-row am-danger"><label><input type="checkbox" disabled> Autoriser l’agent à envoyer le devis à ma place · Déconseillé</label>${info('Un prix, un destinataire ou une quantité erronés peuvent engager votre entreprise. Prenez le temps de maîtriser l’outil et de relire chaque devis. L’envoi automatique est verrouillé.')}</div>
       <p>Les accusés de réception seuls restent en brouillon Gmail. Chaque devis nécessite votre confirmation.</p>
+      <label>Mémoire de l’entreprise
+        <textarea rows="5" maxlength="2000" name="memory" aria-describedby="am-memory-help" placeholder="Ex. Pour les vitrages, demander si les deux faces sont accessibles. Nous intervenons dans toute la métropole de Lyon.">${escape(c.memory)}</textarea>
+      </label>
+      <p id="am-memory-help">Indiquez les habitudes de l’équipe, les zones desservies et les précisions utiles pour vos devis. Cette mémoire est partagée avec l’IA pour les prochains mails de cette entreprise. Évitez les secrets et les données de vos clients. Seul le catalogue fixe les désignations et les prix. 2 000 caractères maximum.</p>
       <label>Style d’écriture<select name="style">${Object.entries({professional:'Professionnel',warm:'Chaleureux',brief:'Concis'}).map(([v,t])=>'<option value="'+v+'" '+(v===c.style?'selected':'')+'>'+t+'</option>').join('')}</select></label>
       <label>Informations à toujours inclure<textarea rows="3" maxlength="1000" name="details" placeholder="Délais, modalités de rendez-vous…">${escape(c.details)}</textarea></label>
       <label>Signature<textarea rows="3" maxlength="600" name="signature" placeholder="Nom, entreprise et coordonnées">${escape(c.signature)}</textarea></label>
@@ -157,14 +161,22 @@ const AgentMail = (() => {
     if(!current())return;
     const expectedScope=CognalysAuth.state.access.scope;
     try{
-      const {report:received,config,mailboxAddress}=await QuoteAPI.call(s.sessionId,'mail.report',{expectedScope});
+      const {report:received,config,mailboxAddress,sync}=await QuoteAPI.call(s.sessionId,'mail.report',{expectedScope});
       const report=received.filter(g=>g.category==='quote_request');
       if(!current())return;
       const address=root.closest('.am-page').querySelector('[data-am-address]');
       if(address)address.textContent=mailboxAddress||'';
       const target=location.hash.split('/')[1];
       const pending=report.reduce((n,g)=>n+g.documents.filter(d=>d.status==='draft'||d.status==='earlier').length,0);
-      root.innerHTML=options(config)+`<div class="list-heading"><h2>Demandes de devis</h2><button class="secondary" data-am-refresh>Actualiser</button></div>
+      const health=[];
+      if(sync){
+        health.push(sync.checkedAt?'Dernière relève réussie le '+new Date(sync.checkedAt).toLocaleString('fr-FR'):'Première relève non confirmée');
+        if(sync.checkedAt&&Date.now()-sync.checkedAt>35*60000)health.push('Relève en retard. Vérifiez la connexion Gmail.');
+        if(sync.partial)health.push('Relève incomplète. Les messages en échec seront repris.');
+        if(sync.pendingAnalysis)health.push(sync.pendingAnalysis+' message(s) en attente d’analyse');
+        if(sync.pendingLabels)health.push(sync.pendingLabels+' libellé(s) Gmail en attente');
+      }
+      root.innerHTML=options(config)+(health.length?'<p role="status">'+escape(health.join(' · '))+'</p>':'')+`<div class="list-heading"><h2>Demandes de devis</h2><button class="secondary" data-am-refresh>Actualiser</button></div>
       <p>${report.length} demande(s) · ${pending} devis en attente</p>
       <div class="actions"><select aria-label="Filtrer les échanges" data-am-filter><option value="">Toutes les demandes</option><option value="reviewQuestions">Questions à approuver</option><option value="pending">Devis en attente</option></select></div>
       <div data-am-list></div>`;
@@ -218,7 +230,7 @@ const AgentMail = (() => {
         const questionMode=f.get('questionMode');
         if(questionMode==='auto'&&!window.confirm('Autoriser l’agent à poursuivre chaque échange et à envoyer les questions manquantes sans relecture humaine ? Les devis resteront à valider.'))return;
         button.disabled=true;
-        try{const r=await QuoteAPI.call(s.sessionId,'mail.configure',{expectedScope,revision:config.revision,prepare:f.has('prepare'),reply:f.has('reply'),questionMode,ask:questionMode!=='off',confirmAutomaticQuestions:questionMode==='auto',autoSend:false,style:f.get('style'),details:f.get('details'),signature:f.get('signature')});
+        try{const r=await QuoteAPI.call(s.sessionId,'mail.configure',{expectedScope,revision:config.revision,prepare:f.has('prepare'),reply:f.has('reply'),questionMode,ask:questionMode!=='off',confirmAutomaticQuestions:questionMode==='auto',autoSend:false,memory:f.get('memory'),style:f.get('style'),details:f.get('details'),signature:f.get('signature')});
           if(current()){await loadReport(root,s,owner,revise);const updated=root.querySelector('form');if(updated){updated.closest('details').open=true;updated.querySelector('[role=status]').textContent='Réglages enregistrés pour les prochains messages.';}}
         }catch(error){msg.textContent=error.message;}finally{button.disabled=false;}
       };
