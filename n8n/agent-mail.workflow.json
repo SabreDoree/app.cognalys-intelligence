@@ -3,10 +3,14 @@
   "active": false,
   "nodes": [
     {
+      "id": "c81a0a93-eec1-4891-93f9-9c936d67d0c4",
       "name": "Agent Mail",
-      "id": "ad318db1-6562-414c-ae3f-f997ecfcf000",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
       "parameters": {
         "httpMethod": "POST",
         "path": "cognalys/v2/mail/connect",
@@ -24,17 +28,17 @@
         },
         "responseData": "firstEntryJson"
       },
-      "position": [
-        0,
-        0
-      ],
-      "webhookId": "fbcd51d5-3d3d-44cf-84e3-1d3d40912a2c"
+      "webhookId": "d7170046-e36a-4182-9700-5c4c9c9a441a"
     },
     {
+      "id": "54874c92-ef94-4e89-8ab3-698480d2f82e",
       "name": "Accès Firebase",
-      "id": "ad318db1-6562-414c-ae3f-f997ecfcf001",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.3,
+      "position": [
+        225,
+        0
+      ],
       "parameters": {
         "source": "database",
         "mode": "once",
@@ -59,30 +63,30 @@
         "options": {
           "waitForSubWorkflow": true
         }
-      },
-      "position": [
-        225,
-        0
-      ]
+      }
     },
     {
+      "id": "bddc736f-0535-4425-94b3-faaa5c24bd0a",
       "name": "Autoriser le responsable",
-      "id": "ad318db1-6562-414c-ae3f-f997ecfcf002",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "parameters": {
-        "jsCode": "const a=$input.first().json;\nconst action=$('Agent Mail').first().json.body?.action;\nif ($('Agent Mail').first().json.body?.expectedScope!==a.scope || a.authenticated!==true || a.authorized!==true || a.role!=='manager' ||\n    typeof a.uid!=='string' || !a.uid || typeof a.scope!=='string' || !/^[a-f0-9]{64}$/.test(a.scope) ||\n    !['status','connect'].includes(action)) return [{json:{ok:false,error:'Accès refusé.'}}];\nreturn [{json:{allowed:true,action,scope:a.scope,uid:a.uid}}];"
-      },
       "position": [
         450,
         0
-      ]
+      ],
+      "parameters": {
+        "jsCode": "const a=$input.first().json;\nconst action=$('Agent Mail').first().json.body?.action;\nif ($('Agent Mail').first().json.body?.expectedScope!==a.scope || a.authenticated!==true || a.authorized!==true || a.role!=='manager' ||\n    typeof a.uid!=='string' || !a.uid || typeof a.scope!=='string' || !/^[a-f0-9]{64}$/.test(a.scope) ||\n    !['status','connect','disconnect'].includes(action)||(action==='disconnect'&&$('Agent Mail').first().json.body?.confirm!==true)) return [{json:{ok:false,error:'Accès refusé.'}}];\nreturn [{json:{allowed:true,action,scope:a.scope,uid:a.uid}}];"
+      }
     },
     {
+      "id": "7839b35a-c4ed-4ef1-95dd-6cb24d88c945",
       "name": "Accès autorisé ?",
-      "id": "ad318db1-6562-414c-ae3f-f997ecfcf003",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
+      "position": [
+        675,
+        0
+      ],
       "parameters": {
         "conditions": {
           "options": {
@@ -103,17 +107,17 @@
           "combinator": "and"
         },
         "options": {}
-      },
-      "position": [
-        675,
-        0
-      ]
+      }
     },
     {
+      "id": "eca4aacc-6bce-4cd5-9d0a-9313eaab3999",
       "name": "Lister les boîtes",
-      "id": "ad318db1-6562-414c-ae3f-f997ecfcf004",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
+      "position": [
+        900,
+        0
+      ],
       "parameters": {
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
@@ -150,31 +154,30 @@
             }
           }
         }
-      },
-      "position": [
-        900,
-        0
-      ],
-      "onError": "continueRegularOutput"
+      }
     },
     {
+      "id": "7ed41d95-ca3e-4957-bb09-d13d158aa6d1",
       "name": "Vérifier le rattachement",
-      "id": "ad318db1-6562-414c-ae3f-f997ecfcf005",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "parameters": {
-        "jsCode": "const {scope,uid,action}=$('Autoriser le responsable').first().json;\nconst r=$input.first().json;\nconst list=r.body?.connections;\nconst fail=[{json:{ok:false,error:'Vérification de la boîte impossible.'}}];\nif (r.statusCode!==200 || !Array.isArray(list) ||\n    list.some(c=>c?.tags?.organization_id!==scope || c.tags.application!=='cognalys-mail' || c.provider_config_key!=='google-mail' || !c.connection_id)) return fail;\nif (list.length===100 || list.some(c=>c?.errors?.length)) return fail;\nif (list.length || action==='status') return [{json:{ok:true,connected:list.length>0}}];\nreturn [{json:{create:true,payload:{allowed_integrations:['google-mail'],tags:{end_user_id:uid,organization_id:scope,application:'cognalys-mail'}}}}];"
-      },
       "position": [
         1125,
         0
-      ]
+      ],
+      "parameters": {
+        "jsCode": "const {scope,uid,action}=$('Autoriser le responsable').first().json;\nconst row=$input.all().map(i=>i.json).filter(r=>r.kind==='mail_link'&&r.scope===scope&&r.entity==='company').sort((a,b)=>b.id-a.id)[0];\nconst generation=row?JSON.parse(row.payload).generation:'';\nif(row&&!generation)throw Error('Association invalide.');\nconst r=$('Lister les boîtes').first().json;\nconst list=r.body?.connections;\nconst fail=[{json:{ok:false,error:'Vérification de la boîte impossible.'}}];\nif(r.statusCode!==200||!Array.isArray(list)||list.length>=100||list.some(c=>c?.tags?.organization_id!==scope||c.tags.application!=='cognalys-mail'||c.provider_config_key!=='google-mail'||!c.connection_id))return fail;\nconst current=list.filter(c=>(c.tags.mail_generation||'')===generation);\nconst revision=generation+'|'+current.map(c=>String(c.created||'')).sort().join('|');\nif(action==='disconnect'){\n if(!current.length||$('Agent Mail').first().json.body?.revision!==revision)return fail;\n const ids=[...new Set(current.map(c=>c.connection_id))];\n if(ids.some(id=>typeof id!=='string'||!/^[a-zA-Z0-9_-]{1,200}$/.test(id)))return fail;\n return [{json:{detach:true,scope,ids,generation:'g'+Date.now()+'_'+$execution.id}}];\n}\nif(current.length||action==='status')return [{json:{ok:true,connected:!!current.length,revision,needsReconnect:current.some(c=>c.errors?.length)}}];\nreturn [{json:{create:true,payload:{allowed_integrations:['google-mail'],tags:{end_user_id:uid,organization_id:scope,application:'cognalys-mail',...(generation?{mail_generation:generation}:{})}}}}];"
+      }
     },
     {
+      "id": "236f6993-efba-4031-b40f-e582c3453a06",
       "name": "Ouvrir Nango ?",
-      "id": "ad318db1-6562-414c-ae3f-f997ecfcf006",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
+      "position": [
+        1350,
+        0
+      ],
       "parameters": {
         "conditions": {
           "options": {
@@ -195,17 +198,17 @@
           "combinator": "and"
         },
         "options": {}
-      },
-      "position": [
-        1350,
-        0
-      ]
+      }
     },
     {
+      "id": "ce0f71ab-4462-419b-ac75-06873b72c3be",
       "name": "Créer la session",
-      "id": "ad318db1-6562-414c-ae3f-f997ecfcf007",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
+      "position": [
+        1575,
+        0
+      ],
       "parameters": {
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
@@ -229,38 +232,233 @@
             }
           }
         }
-      },
-      "position": [
-        1575,
-        0
-      ],
-      "onError": "continueRegularOutput"
+      }
     },
     {
+      "id": "1b2fb2ef-7623-4d02-ba27-2545e6789489",
       "name": "Retourner le lien temporaire",
-      "id": "ad318db1-6562-414c-ae3f-f997ecfcf008",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "parameters": {
-        "jsCode": "const r=$input.first().json;\nconst link=r.body?.data?.connect_link;\nif (![200,201].includes(r.statusCode) || typeof link!=='string' || !/^https:\\/\\/(connect|app|api)\\.nango\\.dev\\/\\S+$/.test(link)) return [{json:{ok:false,error:'Connexion temporairement indisponible.'}}];\nreturn [{json:{ok:true,connected:false,connectLink:link}}];"
-      },
       "position": [
         1800,
         0
-      ]
+      ],
+      "parameters": {
+        "jsCode": "const r=$input.first().json;\nconst link=r.body?.data?.connect_link;\nif (![200,201].includes(r.statusCode) || typeof link!=='string' || !/^https:\\/\\/(connect|app|api)\\.nango\\.dev\\/\\S+$/.test(link)) return [{json:{ok:false,error:'Connexion temporairement indisponible.'}}];\nreturn [{json:{ok:true,connected:false,connectLink:link}}];"
+      }
     },
     {
+      "id": "83d57e10-4ddb-45d4-adda-6da41c3ea620",
       "name": "Refus ou état",
-      "id": "ad318db1-6562-414c-ae3f-f997ecfcf009",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "parameters": {
-        "jsCode": "const result=$input.first().json;\nreturn [{json:result.ok===true?{ok:true,connected:result.connected===true}:{ok:false,error:'Connexion non disponible pour ce compte.'}}];"
-      },
       "position": [
         1350,
         250
-      ]
+      ],
+      "parameters": {
+        "jsCode": "const result=$input.first().json;\nreturn [{json:result.ok===true?{ok:true,connected:result.connected===true,revision:result.revision,needsReconnect:!!result.needsReconnect}:{ok:false,error:'Connexion non disponible pour ce compte.'}}];"
+      }
+    },
+    {
+      "id": "df0af8ef-dbbc-4457-8f2f-f869b0aabc4c",
+      "name": "Lire les associations Gmail",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1000,
+        -220
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "8aCc7MSHqBrdBtGH"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "kind",
+              "keyValue": "mail_link"
+            },
+            {
+              "keyName": "scope",
+              "keyValue": "={{ $('Autoriser le responsable').first().json.scope }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "alwaysOutputData": true,
+      "executeOnce": true
+    },
+    {
+      "id": "89b8d5ec-fcce-4a29-ac74-533d53600110",
+      "name": "Déconnexion confirmée ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1210,
+        -230
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.detach === true }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "47ba9a40-80c3-4c8c-84ae-caa927dcedcb",
+      "name": "Détacher la boîte de cette entreprise",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1440,
+        -380
+      ],
+      "parameters": {
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "8aCc7MSHqBrdBtGH"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "scope": "={{ $json.scope }}",
+            "kind": "mail_link",
+            "entity": "company",
+            "requestId": "",
+            "payload": "={{ JSON.stringify({generation:$json.generation}) }}"
+          },
+          "schema": [
+            {
+              "id": "scope",
+              "displayName": "scope",
+              "type": "string",
+              "display": true,
+              "required": false
+            },
+            {
+              "id": "kind",
+              "displayName": "kind",
+              "type": "string",
+              "display": true,
+              "required": false
+            },
+            {
+              "id": "entity",
+              "displayName": "entity",
+              "type": "string",
+              "display": true,
+              "required": false
+            },
+            {
+              "id": "requestId",
+              "displayName": "requestId",
+              "type": "string",
+              "display": true,
+              "required": false
+            },
+            {
+              "id": "payload",
+              "displayName": "payload",
+              "type": "string",
+              "display": true,
+              "required": false
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "819209d0-1ffb-4ed1-99c0-7591f1217d28",
+      "name": "Isoler les anciennes connexions",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1660,
+        -380
+      ],
+      "parameters": {
+        "jsCode": "const x=$('Vérifier le rattachement').first().json,r=$input.first().json;\nif(!x.detach||r.kind!=='mail_link'||r.scope!==x.scope||r.entity!=='company'||JSON.parse(r.payload).generation!==x.generation)throw Error('Déconnexion non enregistrée.');\nreturn x.ids.map(id=>({json:{id}}));"
+      }
+    },
+    {
+      "id": "527cc469-340a-414a-8745-d0b096125215",
+      "name": "Retirer les associations Nango",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1880,
+        -380
+      ],
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "url": "={{ 'https://api.nango.dev/connections/'+encodeURIComponent($json.id) }}",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "provider_config_key",
+              "value": "google-mail"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 12000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "method": "DELETE"
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": false
+    },
+    {
+      "id": "49c6bdeb-736b-4281-9d33-adb504c5f494",
+      "name": "Confirmer la déconnexion",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2100,
+        -380
+      ],
+      "parameters": {
+        "jsCode": "const items=$input.all();\nconst removed=items.length===$('Vérifier le rattachement').first().json.ids.length&&items.every(i=>i.json.statusCode===200&&i.json.body?.success===true);\nreturn [{json:{ok:true,connected:false,detached:true,removed}}];"
+      }
     }
   ],
   "connections": {
@@ -315,28 +513,6 @@
         ]
       ]
     },
-    "Lister les boîtes": {
-      "main": [
-        [
-          {
-            "node": "Vérifier le rattachement",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Vérifier le rattachement": {
-      "main": [
-        [
-          {
-            "node": "Ouvrir Nango ?",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
     "Ouvrir Nango ?": {
       "main": [
         [
@@ -365,14 +541,98 @@
           }
         ]
       ]
+    },
+    "Lister les boîtes": {
+      "main": [
+        [
+          {
+            "node": "Lire les associations Gmail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lire les associations Gmail": {
+      "main": [
+        [
+          {
+            "node": "Vérifier le rattachement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Vérifier le rattachement": {
+      "main": [
+        [
+          {
+            "node": "Déconnexion confirmée ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Déconnexion confirmée ?": {
+      "main": [
+        [
+          {
+            "node": "Détacher la boîte de cette entreprise",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ouvrir Nango ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Détacher la boîte de cette entreprise": {
+      "main": [
+        [
+          {
+            "node": "Isoler les anciennes connexions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Isoler les anciennes connexions": {
+      "main": [
+        [
+          {
+            "node": "Retirer les associations Nango",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retirer les associations Nango": {
+      "main": [
+        [
+          {
+            "node": "Confirmer la déconnexion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "settings": {
     "executionOrder": "v1",
+    "saveExecutionProgress": false,
     "saveManualExecutions": false,
     "saveDataErrorExecution": "none",
     "saveDataSuccessExecution": "none",
-    "saveExecutionProgress": false,
     "callerPolicy": "none"
   }
 }
