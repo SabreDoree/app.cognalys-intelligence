@@ -126,14 +126,18 @@ function service(req, rows, token, now=new Date().toISOString()) {
       const plan=b.draftPlan,key=row.entity;
       if(!plan)return '';
       const result=related.get('mail_draft_result:'+key);
-      if(result)return result.status==='sent'?'sent':result.status==='created'?'created':'unknown';
-      if(related.has('mail_draft_claim:'+key))return 'unknown';
+      const decisionResult=related.get('mail_draft_result:'+key+':decision');
+      if(decisionResult)return ['sent','ignored'].includes(decisionResult.status)?decisionResult.status:'unknown';
+      if(related.has('mail_draft_claim:'+key+':decision'))return 'unknown';
+      const reviewDraft=result?.status==='created'&&plan.delivery==='review'&&result.draftId;
+      if(result&&!reviewDraft)return result.status==='sent'?'sent':result.status==='created'?'created':'unknown';
+      if(!reviewDraft&&related.has('mail_draft_claim:'+key))return 'unknown';
       if((b.generation||'')!==generation||plan.revision!==config.revision||newest.get(thread(b))!==key)return 'expired';
       if(plan.type!=='question'||!['review','auto'].includes(plan.delivery))return 'planned';
       if(!config.ask||plan.to!==b.from||plan.threadId!==b.threadId||key!==b.messageKey)return 'expired';
       if(plan.delivery==='auto')return config.questionMode==='auto'?'automatic':'expired';
       const decision=related.get('mail_question_decision:'+key);
-      return decision?(decision.action==='approve'?'approved':'ignored'):'review';
+      return decision?(decision.action==='approve'?'approved':'discarding'):(reviewDraft?'review':'planned');
     };
     if(command==='mail.decide'){
       const row=mailRows.find(r=>r.entity===p.key);
