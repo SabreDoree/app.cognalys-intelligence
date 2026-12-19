@@ -90,14 +90,19 @@ function service(req, rows, token, now=new Date().toISOString()) {
   const decorate=q=>({...q,client:{...q.client,email_client:clientEmail(q)},lines:quoteLines(q),current:current(q).some(x=>x.token===q.token),conflict:current(q).length>1,stale:dossiers.find(d=>d.dossierId===q.dossierId)?.revision!==q.client.revision});
   const out=result=>({result:{ok:true,...result},write:false,pdf:false});
   const write=(kind,entity,data,result,pdf=false)=>({result:{ok:true,...result},write:true,pdf,event:{scope:req.scope,kind,entity,requestId:req.requestId,payload:JSON.stringify({...data,_audit:{action:command,actorUid:req.actor?.uid||null,actorEmail:req.actor?.email||'',source:req.source||'app',createdAt:now,entity,version:data.version||data.revision||null},_request:JSON.stringify({command,params:p})})}});
+  if(command==='mail.compose'){
+    if(req.source!=='app'||req.scope!==p.expectedScope||!['manager','member'].includes(req.actor?.role))throw Error('Envoi non autorisé dans cet espace.');
+    const c=latest('mail_config')[0]||{};
+    return out({style:c.style||'professional',signature:c.signature||'',details:c.details||''});
+  }
   if(command==='mail.report'||command==='mail.configure'){
     if(req.source!=='app'||req.actor?.role!=='manager'||p.expectedScope!==req.scope)throw Error('Accès réservé au responsable de cette entreprise.');
     const saved=latest('mail_config')[0]||{};
-    const config={revision:saved.revision||0,prepare:saved.prepare!==false,ask:saved.ask!==false,style:saved.style||'professional',signature:saved.signature||'',details:saved.details||'',autoSend:false};
+    const config={revision:saved.revision||0,prepare:saved.prepare!==false,reply:saved.reply===true,ask:saved.ask!==false,style:saved.style||'professional',signature:saved.signature||'',details:saved.details||'',autoSend:false};
     if(command==='mail.configure'){
       if(p.revision!==config.revision)throw Error('Réglages modifiés. Actualisez la page.');
-      if(p.autoSend!==false||typeof p.prepare!=='boolean'||typeof p.ask!=='boolean'||!['professional','warm','brief'].includes(p.style))throw Error('Autorisation ou style invalide.');
-      const next={revision:config.revision+1,prepare:p.prepare,ask:p.ask,autoSend:false,style:p.style,signature:clean(p.signature,600),details:clean(p.details,1000)};
+      if(p.autoSend!==false||typeof p.prepare!=='boolean'||typeof p.ask!=='boolean'||(p.reply!==undefined&&typeof p.reply!=='boolean')||!['professional','warm','brief'].includes(p.style))throw Error('Autorisation ou style invalide.');
+      const next={revision:config.revision+1,prepare:p.prepare,ask:p.ask,reply:p.reply??config.reply,autoSend:false,style:p.style,signature:clean(p.signature,600),details:clean(p.details,1000)};
       return write('mail_config','company',next,{config:next});
     }
     const related=new Map();
@@ -112,7 +117,7 @@ function service(req, rows, token, now=new Date().toISOString()) {
       if(b.quote?.quoteId&&b.quote.dossierId===b.dossier?.dossierId&&!g.ids.includes(b.quote.quoteId))g.ids.push(b.quote.quoteId);
       if(b.category==='quote_request')g.category=b.category;
       const drafted=related.has('mail_draft_result:'+row.entity);
-      g.items.push({category:b.category,at:b.receivedAt||b.createdAt,summary:b.summary||b.reason,body:b.draftPlan?.body||'',draft:drafted?'created':related.has('mail_draft_claim:'+row.entity)?'unknown':b.draftPlan?'planned':'',notice:b.notice||''});
+      g.items.push({category:b.category,at:b.receivedAt||b.createdAt,summary:b.summary||b.reason,draftType:b.draftPlan?.type||'question',body:b.draftPlan?.body||'',draft:drafted?'created':related.has('mail_draft_claim:'+row.entity)?'unknown':b.draftPlan?'planned':'',notice:b.notice||''});
       groups.delete(key);groups.set(key,g);
     }
     const report=[...groups.values()].reverse().map(g=>({...g,documents:g.ids.map(id=>{
@@ -128,7 +133,7 @@ function service(req, rows, token, now=new Date().toISOString()) {
   const getDossier=id=>one(dossiers.filter(d=>d.dossierId===id),'Dossier');
   const getQuote=()=>{if(p.token)return one(quotes.filter(q=>q.token===p.token),'Devis');let found=lookup(quotes,p.ref||p.quoteId||p.dossierId,['quoteId','numero','dossierId','clientName']);if(!found.length&&p.ref){const ds=dossiers.filter(d=>[d.nom_client,d.prenom_client,d.clientName,d.dossierId].some(v=>norm(v)===norm(p.ref)));found=quotes.filter(q=>ds.some(d=>d.dossierId===q.dossierId));}if(p.version)found=found.filter(q=>q.version===Number(p.version));else if(!quotes.some(q=>norm(q.numero)===norm(p.ref)))found=found.filter(q=>headQuotes().some(h=>h.token===q.token));return one(found,'Devis');};
   if(command==='quote.send'){
-    if(req.source!=='app'||p.confirm!==true)throw Error('Confirmez l’envoi depuis la fenêtre de l’application.');
+    if(req.source!=='app'||p.confirm!==true||(p.expectedScope!==undefined&&p.expectedScope!==req.scope))throw Error('Confirmez l’envoi depuis la fenêtre de l’application.');
     if(!UUID.test(req.requestId))throw Error('Identifiant d’envoi requis.');
     const quote=getQuote();if(!UUID.test(quote.token))throw Error('Jeton PDF invalide.');
     if (quote.source === 'email' && (quote.ttcCents === null || quote.needsReview)) throw Error('Complétez et vérifiez ce brouillon reçu par e-mail avant son envoi.');
