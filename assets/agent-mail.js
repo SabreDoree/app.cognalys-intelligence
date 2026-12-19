@@ -9,7 +9,8 @@ const AgentMail = (() => {
     if (!identity()) return '<p class="company-help">Seul un responsable de l’entreprise peut connecter une boîte mail.</p>';
     return `<div data-mail-panel>
       <div class="actions" style="justify-content:center;flex-wrap:wrap;margin:22px 0 12px">
-        <button type="button" class="primary" data-mail-action="connect">Connecter ma boîte mail</button>
+        <button type="button" class="primary" data-mail-action="connect" hidden>Connecter ma boîte mail</button>
+        <button type="button" class="secondary" data-mail-action="disconnect" style="color:var(--danger)" hidden>Déconnecter la boîte mail</button>
         <button type="button" class="secondary" data-mail-action="status">Vérifier la connexion</button>
       </div>
       <p class="company-help" role="status" aria-live="polite">Le classement est synchronisé en arrière-plan avec le libellé Gmail « Cognalys - Demandes de devis ».</p>
@@ -27,13 +28,16 @@ const AgentMail = (() => {
     if (!owner || !panel?.isConnected || panel.getAttribute('aria-busy') === 'true') return;
     const message = panel.querySelector('[role=status]');
     const connect = panel.querySelector('[data-mail-action=connect]');
+    const disconnect=panel.querySelector('[data-mail-action=disconnect]');
+    if(action==='disconnect'&&(!panel.dataset.revision||!window.confirm('Déconnecter la boîte Gmail partagée de cette entreprise et retirer ses associations Gmail dans Nango ? Les nouvelles collectes et les réponses en attente seront arrêtées. Vos messages, dossiers et devis seront conservés.')))return;
     const current = () => panel.isConnected && owner === identity();
     const busy = value => {
       panel.setAttribute('aria-busy', String(value));
       panel.querySelectorAll('button').forEach(button => button.disabled = value);
     };
     busy(true);
-    message.textContent = action === 'connect' ? 'Préparation de la connexion…' : 'Vérification en cours…';
+    disconnect.hidden=true;
+    message.textContent = action === 'disconnect' ? 'Déconnexion en cours…' : action === 'connect' ? 'Préparation de la connexion…' : 'Vérification en cours…';
     let popup, unavailable = false;
     try {
       if (action === 'connect') {
@@ -44,13 +48,24 @@ const AgentMail = (() => {
           popup.document.body.textContent = 'Ouverture de Nango…';
         }
       }
-      const result = await QuoteAPI.request('mail/connect', {action, expectedScope: CognalysAuth.state.access.scope});
+      const result = await QuoteAPI.request('mail/connect', {action, expectedScope: CognalysAuth.state.access.scope,...(action==='disconnect'?{confirm:true,revision:panel.dataset.revision}:{})});
       if (!current()) return;
       if (result?.ok !== true) throw Error();
-      if (result.connected === true) {
+      if(action==='disconnect'){
+        if(!result.detached||result.connected!==false)throw Error();
+        waitingFor=null;
+        delete panel.dataset.revision;
+        connect.hidden=false;
+        connect.textContent='Connecter une autre boîte Gmail';
+        message.textContent=result.removed?'Boîte déconnectée. Vous pouvez associer une autre boîte Gmail.':'Boîte déconnectée de Cognalys. Une autorisation peut subsister dans Nango. Vous pouvez connecter une autre boîte ou retirer l’ancien accès depuis votre compte Google.';
+        const report=document.querySelector('[data-am-refresh]');
+        if(report)report.click();
+      } else if (result.connected === true) {
+        panel.dataset.revision=result.revision||'';
+        disconnect.hidden=!result.revision;
         if(popup&&!popup.closed)popup.close();
         connect.hidden = true;
-        message.textContent = 'Boîte Gmail associée à votre entreprise. Relève automatique toutes les 15 minutes.';
+        message.textContent = result.needsReconnect?'Connexion Gmail à renouveler. Déconnectez la boîte pour la remplacer.':'Boîte Gmail associée à votre entreprise. Relève automatique toutes les 15 minutes.';
         waitingFor = null;
       } else if (action === 'connect') {
         const link = trustedLink(result.connectLink);
@@ -66,13 +81,16 @@ const AgentMail = (() => {
       } else throw Error();
     } catch {
       unavailable = true;
-      if (current()) message.textContent = 'Connexion Gmail indisponible. Utilisez « Vérifier la connexion » pour réessayer.';
+      if (current()) message.textContent = action==='disconnect'?'Déconnexion non confirmée. Vérifiez la connexion avant de réessayer.':'Connexion Gmail indisponible. Utilisez « Vérifier la connexion » pour réessayer.';
     } finally {
       if (popup && !popup.closed) popup.close();
       busy(false);
       if (unavailable && action === 'status') connect.disabled = true;
     }
   }
+  document.addEventListener('toggle',event=>{
+    if(event.target.matches?.('[data-am-connection]')&&event.target.open)run(event.target.querySelector('[data-mail-panel]'),'status');
+  },true);
   document.addEventListener('click', event => {
     const button = event.target.closest('[data-mail-action]');
     if (button) run(button.closest('[data-mail-panel]'), button.dataset.mailAction);
@@ -115,7 +133,7 @@ const AgentMail = (() => {
     const owner=identity();
     if(!owner)return '<h1>Agent Mail</h1>'+controls();
     queueMicrotask(()=>loadReport(document.querySelector('[data-am-report]'),s,owner,revise));
-    return '<div class="am-page"><h1>Agent Mail</h1><p class="lead">Demandes de devis · Relève toutes les 15 minutes</p><details class="am-box"><summary>Connexion Gmail</summary>'+controls()+'</details><div data-am-report>Chargement du rapport…</div></div>';
+    return '<div class="am-page"><h1>Agent Mail</h1><p class="lead">Demandes de devis · Relève toutes les 15 minutes</p><details class="am-box" data-am-connection><summary>Connexion Gmail</summary>'+controls()+'</details><div data-am-report>Chargement du rapport…</div></div>';
   }
   async function loadReport(root,s,owner,revise){
     const current=()=>root?.isConnected&&owner===identity();
