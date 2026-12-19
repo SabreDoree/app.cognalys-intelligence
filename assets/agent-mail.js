@@ -7,17 +7,12 @@ const AgentMail = (() => {
   }
   function controls() {
     if (!identity()) return '<p class="company-help">Seul un responsable de l’entreprise peut connecter une boîte mail.</p>';
-    const owner = identity();
-    queueMicrotask(() => {
-      const panel = document.querySelector('[data-mail-panel]');
-      if (panel && owner === identity()) run(panel, 'status');
-    });
     return `<div data-mail-panel>
       <div class="actions" style="justify-content:center;flex-wrap:wrap;margin:22px 0 12px">
-        <button type="button" class="primary" data-mail-action="connect" disabled>Connecter ma boîte mail</button>
+        <button type="button" class="primary" data-mail-action="connect">Connecter ma boîte mail</button>
         <button type="button" class="secondary" data-mail-action="status">Vérifier la connexion</button>
       </div>
-      <p class="company-help" role="status" aria-live="polite">La connexion s’ouvre dans une nouvelle fenêtre. Aucun devis ne sera envoyé à cette étape.</p>
+      <p class="company-help" role="status" aria-live="polite">Le classement est synchronisé en arrière-plan avec le libellé Gmail « Cognalys - Demandes de devis ».</p>
     </div>`;
   }
   function trustedLink(value) {
@@ -53,6 +48,7 @@ const AgentMail = (() => {
       if (!current()) return;
       if (result?.ok !== true) throw Error();
       if (result.connected === true) {
+        if(popup&&!popup.closed)popup.close();
         connect.hidden = true;
         message.textContent = 'Boîte Gmail associée à votre entreprise. Relève automatique toutes les 15 minutes.';
         waitingFor = null;
@@ -107,7 +103,7 @@ const AgentMail = (() => {
       <label>Que doit faire l’agent quand il manque une information ?
         <select name="questionMode">${Object.entries({review:'Préparer un brouillon à approuver dans l’application',auto:'Envoyer les questions sans mon approbation',off:'Ne pas préparer de questions'}).map(([v,t])=>'<option value="'+v+'" '+(v===(c.questionMode||'review')?'selected':'')+'>'+t+'</option>').join('')}</select>
       </label>
-      <p>En mode automatique, seule la première demande claire d’un fil peut déclencher un envoi direct. Les échanges suivants restent à approuver. Les réglages s’appliquent aux nouveaux messages et annulent les questions en attente.</p>
+      <p>En mode automatique, l’agent poursuit l’échange tant que le client apporte des précisions. Il demande seulement ce qui manque et vous laisse la main si la réponse est ambiguë ou répétitive. Les réglages s’appliquent aux nouveaux messages et annulent les questions en attente.</p>
       <div class="am-row am-danger"><label><input type="checkbox" disabled> Autoriser l’agent à envoyer le devis à ma place · Déconseillé</label>${info('Un prix, un destinataire ou une quantité erronés peuvent engager votre entreprise. Prenez le temps de maîtriser l’outil et de relire chaque devis. L’envoi automatique est verrouillé.')}</div>
       <p>Les accusés de réception seuls restent en brouillon Gmail. Chaque devis nécessite votre confirmation.</p>
       <label>Style d’écriture<select name="style">${Object.entries({professional:'Professionnel',warm:'Chaleureux',brief:'Concis'}).map(([v,t])=>'<option value="'+v+'" '+(v===c.style?'selected':'')+'>'+t+'</option>').join('')}</select></label>
@@ -119,20 +115,21 @@ const AgentMail = (() => {
     const owner=identity();
     if(!owner)return '<h1>Agent Mail</h1>'+controls();
     queueMicrotask(()=>loadReport(document.querySelector('[data-am-report]'),s,owner,revise));
-    return '<div class="am-page"><h1>Agent Mail</h1><p class="lead">Une boîte partagée pour votre entreprise · Relève toutes les 15 minutes</p><details class="am-box" open><summary>Connexion Gmail</summary>'+controls()+'</details><div data-am-report>Chargement du rapport…</div></div>';
+    return '<div class="am-page"><h1>Agent Mail</h1><p class="lead">Demandes de devis · Relève toutes les 15 minutes</p><details class="am-box"><summary>Connexion Gmail</summary>'+controls()+'</details><div data-am-report>Chargement du rapport…</div></div>';
   }
   async function loadReport(root,s,owner,revise){
     const current=()=>root?.isConnected&&owner===identity();
     if(!current())return;
     const expectedScope=CognalysAuth.state.access.scope;
     try{
-      const {report,config}=await QuoteAPI.call(s.sessionId,'mail.report',{expectedScope});
+      const {report:received,config}=await QuoteAPI.call(s.sessionId,'mail.report',{expectedScope});
+      const report=received.filter(g=>g.category==='quote_request');
       if(!current())return;
       const target=location.hash.split('/')[1];
       const pending=report.reduce((n,g)=>n+g.documents.filter(d=>d.status==='draft'||d.status==='earlier').length,0);
-      root.innerHTML=options(config)+`<div class="list-heading"><h2>Rapport des échanges</h2><button class="secondary" data-am-refresh>Actualiser</button></div>
-      <p>${report.length} fil(s) · ${report.filter(g=>g.category==='quote_request').length} demande(s) · ${pending} devis en attente</p>
-      <div class="actions"><select aria-label="Filtrer les échanges" data-am-filter><option value="">Tous les échanges</option><option value="reviewQuestions">Questions à approuver</option><option value="pending">Devis en attente</option>${Object.entries(labels).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')}</select></div>
+      root.innerHTML=options(config)+`<div class="list-heading"><h2>Demandes de devis</h2><button class="secondary" data-am-refresh>Actualiser</button></div>
+      <p>${report.length} demande(s) · ${pending} devis en attente</p>
+      <div class="actions"><select aria-label="Filtrer les échanges" data-am-filter><option value="">Toutes les demandes</option><option value="reviewQuestions">Questions à approuver</option><option value="pending">Devis en attente</option></select></div>
       <div data-am-list></div>`;
       const list=root.querySelector('[data-am-list]');
       function draw(filter){
@@ -180,7 +177,7 @@ const AgentMail = (() => {
         e.preventDefault();e.stopPropagation();if(!current())return;
         const f=new FormData(form),msg=form.querySelector('[role=status]'),button=form.querySelector('button');
         const questionMode=f.get('questionMode');
-        if(questionMode==='auto'&&!window.confirm('Autoriser les questions automatiques pour cette entreprise, sans relecture humaine ? Les devis resteront à valider.'))return;
+        if(questionMode==='auto'&&!window.confirm('Autoriser l’agent à poursuivre chaque échange et à envoyer les questions manquantes sans relecture humaine ? Les devis resteront à valider.'))return;
         button.disabled=true;
         try{const r=await QuoteAPI.call(s.sessionId,'mail.configure',{expectedScope,revision:config.revision,prepare:f.has('prepare'),reply:f.has('reply'),questionMode,ask:questionMode!=='off',confirmAutomaticQuestions:questionMode==='auto',autoSend:false,style:f.get('style'),details:f.get('details'),signature:f.get('signature')});
           if(current()){await loadReport(root,s,owner,revise);const updated=root.querySelector('form');if(updated){updated.closest('details').open=true;updated.querySelector('[role=status]').textContent='Réglages enregistrés pour les prochains messages.';}}
