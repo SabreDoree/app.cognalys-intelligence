@@ -87,10 +87,18 @@ function service(req, rows, token, now=new Date().toISOString()) {
     const found=[...new Set([q.client?.notes,dossier?.notes].flatMap(notes=>[...String(notes||'').matchAll(/^E-mail\s*:\s*([^\s,;<>]+@[^\s,;<>]+\.[^\s,;<>]+)\s*$/gim)].map(m=>m[1].trim())))];
     return found.length===1?found[0]:'';
   };
-  const decorate=q=>({...q,client:{...q.client,email_client:clientEmail(q)},lines:quoteLines(q),current:current(q).some(x=>x.token===q.token),conflict:current(q).length>1,stale:dossiers.find(d=>d.dossierId===q.dossierId)?.revision!==q.client.revision});
+  const generation=latest('mail_link')[0]?.generation||'';
+  const profiles=events.filter(e=>['mail_profile','mail_cursor'].includes(e.kind)&&e.data.generation===generation&&e.data.created&&e.data.checkedAt).map(e=>e.data);
+  const mailbox=profiles.sort((a,b)=>Date.parse(b.created)-Date.parse(a.created)||b.checkedAt-a.checkedAt)[0];
+  const visible=b=>!!mailbox?.mailboxId&&(b.generation||'')===generation&&b.mailboxId===mailbox.mailboxId;
+  const activeQuotes=new Set();
+  for(const row of rows)if(row.scope===req.scope&&row.kind==='mail_ingest'&&row.payload){
+    const b=JSON.parse(row.payload);if(visible(b)&&b.quote?.quoteId)activeQuotes.add(b.quote.quoteId);
+  }
+  const decorate=q=>({...q,...(q.source==='email'?{activeMail:activeQuotes.has(q.quoteId)}:{}),client:{...q.client,email_client:clientEmail(q)},lines:quoteLines(q),current:current(q).some(x=>x.token===q.token),conflict:current(q).length>1,stale:dossiers.find(d=>d.dossierId===q.dossierId)?.revision!==q.client.revision});
   const out=result=>({result:{ok:true,...result},write:false,pdf:false});
   const write=(kind,entity,data,result,pdf=false)=>({result:{ok:true,...result},write:true,pdf,event:{scope:req.scope,kind,entity,requestId:req.requestId,payload:JSON.stringify({...data,_audit:{action:command,actorUid:req.actor?.uid||null,actorEmail:req.actor?.email||'',source:req.source||'app',createdAt:now,entity,version:data.version||data.revision||null},_request:JSON.stringify({command,params:p})})}});
-  const generation=latest('mail_link')[0]?.generation||'';
+
   if(command==='mail.compose'){
     if(req.source!=='app'||req.scope!==p.expectedScope||!['manager','member'].includes(req.actor?.role))throw Error('Envoi non autorisé dans cet espace.');
     const c=latest('mail_config')[0]||{};
@@ -110,7 +118,7 @@ function service(req, rows, token, now=new Date().toISOString()) {
     }
     const related=new Map();
     for(const e of events)if(['mail_result','mail_claim','mail_draft_result','mail_draft_claim','mail_question_decision'].includes(e.kind)&&!related.has(e.kind+':'+e.entity))related.set(e.kind+':'+e.entity,e.data);
-    const mailRows=rows.filter(r=>r.scope===req.scope&&r.kind==='mail_ingest'&&r.payload).sort((a,b)=>a.id-b.id);
+    const mailRows=rows.filter(r=>r.scope===req.scope&&r.kind==='mail_ingest'&&r.payload&&visible(JSON.parse(r.payload))).sort((a,b)=>a.id-b.id);
     const thread=b=>JSON.stringify([b.mailboxId,b.threadId||b.messageKey,b.from]);
     const newest=new Map();
     for(const row of mailRows)newest.set(thread(JSON.parse(row.payload)),row.entity);
@@ -136,7 +144,7 @@ function service(req, rows, token, now=new Date().toISOString()) {
       return write('mail_question_decision',row.entity,{action:p.action,revision:config.revision},{decision:p.action});
     }
     const groups=new Map(),seen=new Set();
-    for(const row of rows.filter(r=>r.scope===req.scope&&r.kind==='mail_ingest'&&r.payload).sort((a,b)=>a.id-b.id)){
+    for(const row of mailRows){
       if(seen.has(row.entity))continue;
       seen.add(row.entity);
       const b=JSON.parse(row.payload);
@@ -153,7 +161,7 @@ function service(req, rows, token, now=new Date().toISOString()) {
       const q=quotes.findLast(q=>q.quoteId===id);
       return {id,numero:q?.numero,token:q?.token,missing:q?.missingInformation||[],status:result?.status==='accepted'?(claim?.token===q?.token?'accepted':'earlier'):claim?'unknown':'draft',sent:result?.status==='accepted'?claim?.message:''};
     })}));
-    return out({config,report});
+    return out({config,report,mailboxAddress:mailbox?.mailboxAddress||''});
   }
   if(command==='audit.list')return out({events:events.filter(e=>!p.entity||e.entity===p.entity).filter(e=>e.data._audit).map(e=>({...e.data._audit,eventId:e.id})).reverse().slice(0,200)});
   const lookup=(list,ref,fields)=>list.filter(r=>fields.some(f=>norm(r[f])&&norm(r[f])===norm(ref)));
@@ -173,7 +181,7 @@ function service(req, rows, token, now=new Date().toISOString()) {
     const prior=events.filter(e=>e.requestId===req.requestId);
     if(prior.length){if(prior.some(e=>e.data.signature!==signature))throw Error('Identifiant d’envoi déjà utilisé pour une autre opération.');const result=prior.findLast(e=>e.kind==='mail_result'),confirmation=prior.findLast(e=>e.kind==='mail_confirmation');return out({delivery:result?result.data.status:'unknown',confirmation:confirmation?confirmation.data.status:'unknown',replayed:true});}
     const audit={action:'quote.send_requested',actorUid:req.actor?.uid,actorEmail:req.actor?.email,source:'app',createdAt:now,entity:quote.quoteId,version:quote.version};
-    const originalSubject=String(quote.mailSubject||'').replace(/^re:[ ]*/i,'').trim().toLowerCase();const replySubject=subject.replace(/^re:[ ]*/i,'').trim().toLowerCase();const sameThread=(quote.mailGeneration||'')===generation&&to.toLowerCase()===String(quote.mailFrom||'').toLowerCase()&&quote.source==='email'&&originalSubject&&originalSubject===replySubject&&/^[a-f0-9]{8,64}$/i.test(quote.mailThreadId||'')&&/^<[^<>\r\n]+>$/.test(quote.mailMessageId||'');
+    const originalSubject=String(quote.mailSubject||'').replace(/^re:[ ]*/i,'').trim().toLowerCase();const replySubject=subject.replace(/^re:[ ]*/i,'').trim().toLowerCase();const sameThread=activeQuotes.has(quote.quoteId)&&(quote.mailGeneration||'')===generation&&to.toLowerCase()===String(quote.mailFrom||'').toLowerCase()&&quote.source==='email'&&originalSubject&&originalSubject===replySubject&&/^[a-f0-9]{8,64}$/i.test(quote.mailThreadId||'')&&/^<[^<>\r\n]+>$/.test(quote.mailMessageId||'');
     const payload={generation,signature,to,subject,message,confirmationTo,token:quote.token,numero:quote.numero,threadId:sameThread?quote.mailThreadId:'',inReplyTo:sameThread?quote.mailMessageId:'',references:sameThread?String(quote.mailReferences||'').replace(/[\r\n]/g,' ').slice(0,500):'',_audit:audit};
     return {write:false,pdf:false,mail:true,result:{ok:true},mailPlan:payload,claimEvent:{scope:req.scope,kind:'mail_claim',entity:quote.quoteId,requestId:req.requestId,payload:JSON.stringify(payload)}};
   }
