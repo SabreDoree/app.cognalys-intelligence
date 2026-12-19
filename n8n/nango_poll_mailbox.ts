@@ -81,19 +81,22 @@ const input=$input.all();return input.map((item,i)=>{
  return {json:{generation:x.generation,ownerUid:x.ownerUid,expectedScope:x.scope,mailboxId:x.mailboxId,mailboxAddress:x.mailboxAddress,message},pairedItem:{item:i}};
 }).sort((a,b)=>Number(input[a.pairedItem.item].json.body.internalDate)-Number(input[b.pairedItem.item].json.body.internalDate));`}}});
 const process = node({type:'n8n-nodes-base.executeWorkflow',version:1.3,
-  config:{name:'Traiter dans le moteur existant',parameters:{workflowId:{__rl:true,mode:'id',value:'MnHiX9jSaI6GOGuK'},workflowInputs:{mappingMode:'passthrough',value:{}},mode:'each',options:{waitForSubWorkflow:true}}}});
+  config:{name:'Traiter dans le moteur existant',alwaysOutputData:true,onError:'continueRegularOutput',parameters:{workflowId:{__rl:true,mode:'id',value:'MnHiX9jSaI6GOGuK'},workflowInputs:{mappingMode:'passthrough',value:{}},mode:'each',options:{waitForSubWorkflow:true}}}});
 const finish = node({type:'n8n-nodes-base.code',version:2,
   config:{name:'Avancer après traitement complet',parameters:{jsCode:`
 const x=$('Préparer la période').first().json,items=$input.all();
 if(!items.length) throw Error('Fin de collecte absente.');
-if(items[0].json.scanEmpty!==true){const expected=$('Préparer les identifiants').all().length;if(items.length!==expected||items.some(i=>i.json.ok!==true)) throw Error('Collecte incomplète : curseur conservé.');}
+const empty=items[0].json.scanEmpty===true;
+const expected=empty?0:$('Préparer les identifiants').all().length;
+const processed=items.filter(i=>i.json.ok===true);
+const partial=processed.length!==expected;
 const old=$('Lire le curseur').all().map(i=>i.json).find(r=>r.scope===x.scope&&r.entity===x.connectionId&&r.kind==='mail_cursor');
 const saved=old?JSON.parse(old.payload):{};
 const same=saved.mailboxAddress===x.mailboxAddress&&(saved.generation||'')===(x.generation||'');
 const done=new Set(same?saved.labelled||[]:[]);
 const pending=new Set(same?saved.pending||[]:[]);
-for(const i of items)if(i.json.quoteFlag===true&&/^[a-f0-9]{8,64}$/i.test(i.json.gmailId)&&!done.has(i.json.gmailId))pending.add(i.json.gmailId);
-return [{json:{scope:x.scope,kind:'mail_cursor',entity:x.connectionId,requestId:'',payload:JSON.stringify({through:x.until,created:x.created,generation:x.generation||'',mailboxId:x.mailboxId,checkedAt:Date.now(),labelReady:same&&saved.labelReady===true,mailboxAddress:x.mailboxAddress,pending:[...pending],labelled:[...done].slice(-300)})}}];`}}});
+for(const i of processed)if(i.json.quoteFlag===true&&/^[a-f0-9]{8,64}$/i.test(i.json.gmailId)&&!done.has(i.json.gmailId))pending.add(i.json.gmailId);
+return [{json:{scope:x.scope,kind:'mail_cursor',entity:x.connectionId,requestId:'',payload:JSON.stringify({through:partial?(same?saved.through:0):x.until,partial,attemptAt:Date.now(),created:x.created,generation:x.generation||'',mailboxId:x.mailboxId,checkedAt:partial?(same?saved.checkedAt:0):Date.now(),labelReady:same&&saved.labelReady===true,mailboxAddress:x.mailboxAddress,pending:[...pending],labelled:[...done].slice(-300)})}}];`}}});
 const save = node({type:'n8n-nodes-base.dataTable',version:1,
   config:{name:'Enregistrer le curseur',parameters:{operation:'upsert',dataTableId:{__rl:true,mode:'id',value:'8aCc7MSHqBrdBtGH'},matchType:'allConditions',filters:{conditions:[
     {keyName:'scope',keyValue:expr("{{ $json.scope }}")},{keyName:'kind',keyValue:'mail_cursor'},{keyName:'entity',keyValue:expr("{{ $json.entity }}")}
