@@ -139,14 +139,15 @@ function service(req, rows, token, now=new Date().toISOString()) {
       if(seen.has(row.entity))continue;
       seen.add(row.entity);
       const b=JSON.parse(row.payload);
+      if(!['quote_request','review'].includes(b.category))continue;
       const key=JSON.stringify([b.mailboxId,b.threadId||row.entity,b.from]);
       const g=groups.get(key)||{from:b.from,subject:b.subject,items:[],ids:[],category:b.category};
       if(b.quote?.quoteId&&b.quote.dossierId===b.dossier?.dossierId&&!g.ids.includes(b.quote.quoteId))g.ids.push(b.quote.quoteId);
-      if(b.category==='quote_request')g.category=b.category;
+      if(b.category==='quote_request'||b.quoteFlag===true||b.quote?.source==='email')g.category='quote_request';
       g.items.push({category:b.category,at:b.receivedAt||b.createdAt,summary:b.summary||b.reason,draftType:b.draftPlan?.type||'question',body:b.draftPlan?.body||'',key:row.entity,draft:stateOf(row,b),notice:b.notice||''});
       groups.delete(key);groups.set(key,g);
     }
-    const report=[...groups.values()].reverse().map(g=>({...g,documents:g.ids.map(id=>{
+    const report=[...groups.values()].filter(g=>g.category==='quote_request').reverse().map(g=>({...g,documents:g.ids.map(id=>{
       const result=related.get('mail_result:'+id),claim=related.get('mail_claim:'+id);
       const q=quotes.findLast(q=>q.quoteId===id);
       return {id,numero:q?.numero,token:q?.token,missing:q?.missingInformation||[],status:result?.status==='accepted'?(claim?.token===q?.token?'accepted':'earlier'):claim?'unknown':'draft',sent:result?.status==='accepted'?claim?.message:''};
