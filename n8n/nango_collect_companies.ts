@@ -20,7 +20,7 @@ for(const m of members){if(m.active===true&&(m.role||'manager')==='manager'&&/^[
 const byScope=new Map();
 for(const item of pages){const r=item.json;if(r.statusCode!==200||!Array.isArray(r.body?.connections))throw Error('Liste Nango indisponible.');
  for(const c of r.body.connections){const scope=c?.tags?.organization_id;
-  if(c?.tags?.application!=='cognalys-mail'||c?.provider_config_key!=='google-mail'||!c?.connection_id||!/^[a-f0-9]{64}$/.test(scope||''))throw Error('Connexion Nango mal rattachée.');
+  if(c?.tags?.application!=='cognalys-mail'||c?.provider_config_key!=='google-mail'||!c?.connection_id||!/^[a-f0-9]{64}$/.test(scope||''))continue;
   if(c.errors?.length||(c.tags.mail_generation||'')!==(links.get(scope)||''))continue;
   const list=byScope.get(scope)||[];list.push(c);byScope.set(scope,list);
  }}
@@ -28,11 +28,11 @@ if(pages.length>=10&&pages.at(-1).json.body?.connections?.length===100)throw Err
 const out=[];
 for(const [scope,list] of byScope){const managers=(active.get(scope)||[]).sort();if(!managers.length)continue;
  list.sort((a,b)=>Date.parse(b.created||0)-Date.parse(a.created||0)||String(b.connection_id).localeCompare(String(a.connection_id)));
- const selected=list[0];if(!Number.isFinite(Date.parse(selected.created||'')))throw Error('Date Nango absente.');
+ const selected=list[0];if(!Number.isFinite(Date.parse(selected.created||'')))continue;
  out.push({json:{scope,ownerUid:managers[0],connectionId:selected.connection_id,created:selected.created,generation:links.get(scope)||''}});
 }
 return out;`}}});
-const poll=node({type:'n8n-nodes-base.executeWorkflow',version:1.3,config:{name:'Collecter chaque boîte',parameters:{workflowId:{__rl:true,mode:'id',value:'KR3cjECnCO0C4Gcu'},workflowInputs:{mappingMode:'passthrough',value:{}},mode:'each',options:{waitForSubWorkflow:true}}}});
+const poll=node({type:'n8n-nodes-base.executeWorkflow',version:1.3,config:{name:'Collecter chaque boîte',onError:'continueRegularOutput',parameters:{workflowId:{__rl:true,mode:'id',value:'KR3cjECnCO0C4Gcu'},workflowInputs:{mappingMode:'passthrough',value:{}},mode:'each',options:{waitForSubWorkflow:true}}}});
 
 export default workflow('cognalys-nango-scheduler','COGNALYS V2 - Gmail Nango - Collecte entreprise')
  .add(schedule).to(memberships).to(bindings).to(connections).to(choose).to(poll)
