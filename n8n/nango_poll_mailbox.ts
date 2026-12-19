@@ -70,7 +70,7 @@ const get = node({type:'n8n-nodes-base.httpRequest',version:4.2,
 const parse = node({type:'n8n-nodes-base.code',version:2,
   config:{name:'Transmettre le message normalisé',parameters:{jsCode:`
 const x=$('Préparer la période').first().json, metas=$('Préparer les identifiants').all();
-return $input.all().map((item,i)=>{
+const input=$input.all();return input.map((item,i)=>{
  const r=item.json,m=r.body,meta=metas[i]?.json;
  if(r.statusCode!==200||!m||m.id!==meta?.gmailId||!m.payload||!Array.isArray(m.payload.headers)) throw Error('Message Gmail incomplet.');
  const headers={};for(const h of m.payload.headers){if(typeof h.name==='string'&&typeof h.value==='string')headers[h.name.toLowerCase()]=h.value;}
@@ -79,7 +79,7 @@ return $input.all().map((item,i)=>{
  const visit=p=>{if(p.filename)attachments++;const data=p.body?.data;if(data){if(p.mimeType==='text/plain'&&!plain)plain=decode(data);if(p.mimeType==='text/html'&&!html)html=decode(data);}for(const part of p.parts||[])visit(part);};visit(m.payload);
  const message={messageId:headers['message-id']||'gmail:'+m.id,from:headers.from||'',subject:headers.subject||'',text:plain,html,date:headers.date||new Date(Number(m.internalDate)||Date.now()).toISOString(),attachmentCount:attachments,headers,gmailId:m.id,threadId:m.threadId||''};
  return {json:{ownerUid:x.ownerUid,expectedScope:x.scope,mailboxId:x.mailboxId,mailboxAddress:x.mailboxAddress,message},pairedItem:{item:i}};
-});`}}});
+}).sort((a,b)=>Number(input[a.pairedItem.item].json.body.internalDate)-Number(input[b.pairedItem.item].json.body.internalDate));`}}});
 const process = node({type:'n8n-nodes-base.executeWorkflow',version:1.3,
   config:{name:'Traiter dans le moteur existant',parameters:{workflowId:{__rl:true,mode:'id',value:'MnHiX9jSaI6GOGuK'},workflowInputs:{mappingMode:'passthrough',value:{}},mode:'each',options:{waitForSubWorkflow:true}}}});
 const finish = node({type:'n8n-nodes-base.code',version:2,
