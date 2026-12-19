@@ -1,4 +1,39 @@
 'use strict';
+const QUICK_IDS=['formulaire','devis','conversation','devis-pdf','agent-telephonique','agent-mail','rapport','parametres'];
+function preferenceScope(uid){
+ if(typeof uid!=='string'||!uid||uid.length>128)throw Error('Compte requis.');
+ return 'personal-shortcuts:'+uid;
+}
+function preferenceState(uid,rows){
+ const scope=preferenceScope(uid);let revision=null,shortcuts=null;const accepted=[];
+ for(const row of [...rows].filter(r=>r.scope===scope&&r.kind==='personal-shortcuts').sort((a,b)=>Number(a.id)-Number(b.id))){
+  const p=JSON.parse(row.payload);
+  if(p.parent===revision&&typeof p.revision==='string'&&Array.isArray(p.shortcuts)){
+   revision=p.revision;shortcuts=p.shortcuts;accepted.push(row);
+  }
+ }
+ return {shortcuts,revision,accepted};
+}
+function preferences(req,rows,token){
+ const scope=preferenceScope(req.actor?.uid);
+ if(req.scope!==scope)throw Error('Espace personnel invalide.');
+ const current=preferenceState(req.actor.uid,rows);
+ const out=data=>({result:{ok:true,...data},write:false,pdf:false});
+ if(req.command==='preferences.get')return out({shortcuts:current.shortcuts,revision:current.revision});
+ const p=req.params,ids=p.shortcuts;
+ if(!Array.isArray(ids)||ids.length>QUICK_IDS.length||ids.some(id=>!QUICK_IDS.includes(id))||new Set(ids).size!==ids.length)throw Error('Sélection de raccourcis invalide.');
+ if(!/^[a-f0-9-]{36}$/i.test(req.requestId||'')||!/^[a-f0-9-]{36}$/i.test(token||''))throw Error('Identifiant de sauvegarde invalide.');
+ const existing=rows.find(r=>r.scope===scope&&r.requestId===req.requestId);
+ if(existing){
+  if(JSON.stringify(JSON.parse(existing.payload).shortcuts)!==JSON.stringify(ids))throw Error('Identifiant de sauvegarde déjà utilisé.');
+  if(!current.accepted.some(r=>r.id===existing.id))throw Error('Les raccourcis ont changé sur un autre appareil. Rechargez-les.');
+  return out({shortcuts:current.shortcuts,revision:current.revision});
+ }
+ if(p.revision!==current.revision)throw Error('Les raccourcis ont changé sur un autre appareil. Rechargez-les.');
+ return {result:{ok:true,shortcuts:ids,revision:token},write:true,pdf:false,event:{scope,kind:'personal-shortcuts',entity:'home',requestId:req.requestId,payload:JSON.stringify({shortcuts:ids,revision:token,parent:current.revision})}};
+}
+
+'use strict';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function normalize(raw) {
   const p=raw.body ?? raw;
@@ -18,13 +53,26 @@ function legalWarnings(p,client={}){
 }
 function service(req, rows, token, now=new Date().toISOString()) {
   const p=req.params, command=req.command;
+  if(['preferences.get','preferences.save'].includes(command))return preferences(req,rows,token);
   const role=req.actor?.role||'manager';
   if(role==='viewer'&&!['settings.get','catalog.list','dossier.list','dossier.search','quote.list','quote.find','audit.list'].includes(command))throw Error('Votre accès est en lecture seule.');
   if(role!=='manager'&&['settings.save','catalog.save','catalog.delete'].includes(command))throw Error('Action réservée au responsable de l’entreprise.');
   const clean=(v,max=1000)=>{if(typeof v!=='string'||v.length>max)throw Error('Texte invalide ou trop long.');return v.trim();};
   const norm=v=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim().replace(/\s+/g,' ');
   const num=(v,min,max,dec=2)=>{if((typeof v!=='number'&&typeof v!=='string')||String(v).trim()===''||!/^\d+(\.\d+)?$/.test(String(v)))throw Error('Nombre requis.');const n=Number(v);if(!Number.isFinite(n)||n<min||n>max||Math.abs(n*10**dec-Math.round(n*10**dec))>1e-6)throw Error('Nombre hors limites.');return n;};
-  const events=rows.filter(r=>r.scope===req.scope&&r.payload).sort((a,b)=>Number(a.id)-Number(b.id)).map(r=>{const data=JSON.parse(r.payload);const request=data._request;delete data._request;return {...r,request,data};});
+  const importedMessages = new Set();
+  const events=rows.filter(r=>r.scope===req.scope&&r.payload).sort((a,b)=>Number(a.id)-Number(b.id)).flatMap(row => {
+    if (row.kind !== 'mail_ingest') return [row];
+    if (importedMessages.has(row.entity)) return [];
+    importedMessages.add(row.entity);
+    const bundle = JSON.parse(row.payload);
+    if (!bundle.dossier || !bundle.quote) return [];
+    if (bundle.quote.dossierId !== bundle.dossier.dossierId || bundle.quote.source !== 'email') return [];
+    return [
+      {...row, kind: 'dossier', entity: bundle.dossier.dossierId, payload: JSON.stringify(bundle.dossier)},
+      {...row, kind: 'quote', entity: bundle.quote.quoteId, payload: JSON.stringify(bundle.quote)},
+    ];
+  }).map(r=>{const data=JSON.parse(r.payload);const request=data._request;delete data._request;return {...r,request,data};});
   const latest=kind=>{const m=new Map();for(const e of events.filter(e=>e.kind===kind))m.set(e.entity,e.data);return [...m.values()];};
   const defaults={revision:0,companyName:'',companyDetails:'',street:'',addressExtra:'',postalCode:'',city:'',country:'France',legalForm:'',siren:'',siret:'',rcsCity:'',capital:'',vatMode:'standard',vatNumber:'',companyEmail:'',companyPhone:'',validityDays:30,paymentTerms:'',executionTerms:'',insuranceInfo:'',sapNumber:'',mediator:'',depositPercent:0,primaryColor:'#3E7CE0',accentColor:'#E9F0FA',logo:'',intro:'',comments:'',footer:''};
   const settings=latest('settings')[0]||defaults;
@@ -42,6 +90,38 @@ function service(req, rows, token, now=new Date().toISOString()) {
   const decorate=q=>({...q,client:{...q.client,email_client:clientEmail(q)},lines:quoteLines(q),current:current(q).some(x=>x.token===q.token),conflict:current(q).length>1,stale:dossiers.find(d=>d.dossierId===q.dossierId)?.revision!==q.client.revision});
   const out=result=>({result:{ok:true,...result},write:false,pdf:false});
   const write=(kind,entity,data,result,pdf=false)=>({result:{ok:true,...result},write:true,pdf,event:{scope:req.scope,kind,entity,requestId:req.requestId,payload:JSON.stringify({...data,_audit:{action:command,actorUid:req.actor?.uid||null,actorEmail:req.actor?.email||'',source:req.source||'app',createdAt:now,entity,version:data.version||data.revision||null},_request:JSON.stringify({command,params:p})})}});
+  if(command==='mail.report'||command==='mail.configure'){
+    if(req.source!=='app'||req.actor?.role!=='manager'||p.expectedScope!==req.scope)throw Error('Accès réservé au responsable de cette entreprise.');
+    const saved=latest('mail_config')[0]||{};
+    const config={revision:saved.revision||0,prepare:saved.prepare!==false,ask:saved.ask!==false,style:saved.style||'professional',signature:saved.signature||'',details:saved.details||'',autoSend:false};
+    if(command==='mail.configure'){
+      if(p.revision!==config.revision)throw Error('Réglages modifiés. Actualisez la page.');
+      if(p.autoSend!==false||typeof p.prepare!=='boolean'||typeof p.ask!=='boolean'||!['professional','warm','brief'].includes(p.style))throw Error('Autorisation ou style invalide.');
+      const next={revision:config.revision+1,prepare:p.prepare,ask:p.ask,autoSend:false,style:p.style,signature:clean(p.signature,600),details:clean(p.details,1000)};
+      return write('mail_config','company',next,{config:next});
+    }
+    const related=new Map();
+    for(const e of events)if(['mail_result','mail_claim','mail_draft_result','mail_draft_claim'].includes(e.kind))related.set(e.kind+':'+e.entity,e.data);
+    const groups=new Map(),seen=new Set();
+    for(const row of rows.filter(r=>r.scope===req.scope&&r.kind==='mail_ingest'&&r.payload).sort((a,b)=>a.id-b.id)){
+      if(seen.has(row.entity))continue;
+      seen.add(row.entity);
+      const b=JSON.parse(row.payload);
+      const key=JSON.stringify([b.mailboxId,b.threadId||row.entity,b.from]);
+      const g=groups.get(key)||{from:b.from,subject:b.subject,items:[],ids:[],category:b.category};
+      if(b.quote?.quoteId&&b.quote.dossierId===b.dossier?.dossierId&&!g.ids.includes(b.quote.quoteId))g.ids.push(b.quote.quoteId);
+      if(b.category==='quote_request')g.category=b.category;
+      const drafted=related.has('mail_draft_result:'+row.entity);
+      g.items.push({category:b.category,at:b.receivedAt||b.createdAt,summary:b.summary||b.reason,body:b.draftPlan?.body||'',draft:drafted?'created':related.has('mail_draft_claim:'+row.entity)?'unknown':b.draftPlan?'planned':'',notice:b.notice||''});
+      groups.delete(key);groups.set(key,g);
+    }
+    const report=[...groups.values()].reverse().map(g=>({...g,documents:g.ids.map(id=>{
+      const result=related.get('mail_result:'+id),claim=related.get('mail_claim:'+id);
+      const q=quotes.findLast(q=>q.quoteId===id);
+      return {id,numero:q?.numero,token:q?.token,missing:q?.missingInformation||[],status:result?.status==='accepted'?(claim?.token===q?.token?'accepted':'earlier'):claim?'unknown':'draft',sent:result?.status==='accepted'?claim?.message:''};
+    })}));
+    return out({config,report});
+  }
   if(command==='audit.list')return out({events:events.filter(e=>!p.entity||e.entity===p.entity).filter(e=>e.data._audit).map(e=>({...e.data._audit,eventId:e.id})).reverse().slice(0,200)});
   const lookup=(list,ref,fields)=>list.filter(r=>fields.some(f=>norm(r[f])&&norm(r[f])===norm(ref)));
   const one=(list,label)=>{if(list.length!==1)throw Error(list.length?'Plusieurs '+label+' correspondent : précisez l’identifiant.':label+' introuvable dans cet espace.');return list[0];};
@@ -51,6 +131,7 @@ function service(req, rows, token, now=new Date().toISOString()) {
     if(req.source!=='app'||p.confirm!==true)throw Error('Confirmez l’envoi depuis la fenêtre de l’application.');
     if(!UUID.test(req.requestId))throw Error('Identifiant d’envoi requis.');
     const quote=getQuote();if(!UUID.test(quote.token))throw Error('Jeton PDF invalide.');
+    if (quote.source === 'email' && (quote.ttcCents === null || quote.needsReview)) throw Error('Complétez et vérifiez ce brouillon reçu par e-mail avant son envoi.');
     const to=clean(p.to||clientEmail(quote),254),subject=clean(p.subject,200),message=clean(p.message,8000);
     const confirmationTo=String(req.actor?.email||'').trim();
     if(!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(confirmationTo))throw Error('Adresse de confirmation de votre compte indisponible. Reconnectez-vous.');
@@ -59,7 +140,8 @@ function service(req, rows, token, now=new Date().toISOString()) {
     const prior=events.filter(e=>e.requestId===req.requestId);
     if(prior.length){if(prior.some(e=>e.data.signature!==signature))throw Error('Identifiant d’envoi déjà utilisé pour une autre opération.');const result=prior.findLast(e=>e.kind==='mail_result'),confirmation=prior.findLast(e=>e.kind==='mail_confirmation');return out({delivery:result?result.data.status:'unknown',confirmation:confirmation?confirmation.data.status:'unknown',replayed:true});}
     const audit={action:'quote.send_requested',actorUid:req.actor?.uid,actorEmail:req.actor?.email,source:'app',createdAt:now,entity:quote.quoteId,version:quote.version};
-    const payload={signature,to,subject,message,confirmationTo,token:quote.token,numero:quote.numero,_audit:audit};
+    const originalSubject=String(quote.mailSubject||'').replace(/^re:[ ]*/i,'').trim().toLowerCase();const replySubject=subject.replace(/^re:[ ]*/i,'').trim().toLowerCase();const sameThread=to.toLowerCase()===String(quote.mailFrom||'').toLowerCase()&&quote.source==='email'&&originalSubject&&originalSubject===replySubject&&/^[a-f0-9]{8,64}$/i.test(quote.mailThreadId||'')&&/^<[^<>\r\n]+>$/.test(quote.mailMessageId||'');
+    const payload={signature,to,subject,message,confirmationTo,token:quote.token,numero:quote.numero,threadId:sameThread?quote.mailThreadId:'',inReplyTo:sameThread?quote.mailMessageId:'',references:sameThread?String(quote.mailReferences||'').replace(/[\r\n]/g,' ').slice(0,500):'',_audit:audit};
     return {write:false,pdf:false,mail:true,result:{ok:true},mailPlan:payload,claimEvent:{scope:req.scope,kind:'mail_claim',entity:quote.quoteId,requestId:req.requestId,payload:JSON.stringify(payload)}};
   }
   const isWrite=['settings.save','catalog.save','catalog.delete','dossier.save','quote.create','quote.revise'].includes(command);
@@ -173,10 +255,9 @@ function service(req, rows, token, now=new Date().toISOString()) {
     const htCents=lines.reduce((s,l)=>s+l.htCents,0),vatCents=lines.reduce((s,l)=>s+l.vatCents,0);
     const quoteId=old?.quoteId||'DEV-'+now.slice(0,10).replace(/-/g,'')+'-'+token.replace(/-/g,'').slice(0,12).toUpperCase();
     const version=(old?.version||0)+1;
-    const quote={...(old?.documentType==='estimate'?{documentType:'estimate',title:old.title,source:old.source||'formulaire-clair-soin'}:{}),missingInformation:legalWarnings(presentation,client),validUntil:new Date(new Date(now).getTime()+(presentation.validityDays||30)*86400000).toISOString(),presentation:JSON.parse(JSON.stringify(presentation)),quoteId,numero:quoteId+'-V'+version,token,version,parentToken:old?.token||null,dossierId:client.dossierId,clientName:client.clientName,client:{...client},sessionId:req.sessionId,createdAt:now,lines,htCents,vatCents,ttcCents:htCents+vatCents,status:'brouillon',reason:clean(p.reason||'Création',500)};
+    const quote={...(old?.source==='email'?{documentType:'mail-draft',title:old.title,mailSubject:old.mailSubject,mailFrom:old.mailFrom,mailThreadId:old.mailThreadId,mailMessageId:old.mailMessageId,mailReferences:old.mailReferences,source:'email',needsReview:false}:old?.documentType==='estimate'?{documentType:'estimate',title:old.title,source:old.source||'formulaire-clair-soin'}:{}),missingInformation:legalWarnings(presentation,client),validUntil:new Date(new Date(now).getTime()+(presentation.validityDays||30)*86400000).toISOString(),presentation:JSON.parse(JSON.stringify(presentation)),quoteId,numero:quoteId+'-V'+version,token,version,parentToken:old?.token||null,dossierId:client.dossierId,clientName:client.clientName,client:{...client},sessionId:req.sessionId,createdAt:now,lines,htCents,vatCents,ttcCents:htCents+vatCents,status:'brouillon',reason:clean(p.reason||'Création',500)};
     return write('quote',quoteId,quote,{quote:{...quote,current:true,conflict:false,stale:false}},true);
   }
   throw Error('Commande inconnue.');
 }
 module.exports={normalize,service,legalWarnings};
-
