@@ -95,18 +95,45 @@ function service(req, rows, token, now=new Date().toISOString()) {
     const c=latest('mail_config')[0]||{};
     return out({style:c.style||'professional',signature:c.signature||'',details:c.details||''});
   }
-  if(command==='mail.report'||command==='mail.configure'){
+  if(command==='mail.decide'||command==='mail.report'||command==='mail.configure'){
     if(req.source!=='app'||req.actor?.role!=='manager'||p.expectedScope!==req.scope)throw Error('Accès réservé au responsable de cette entreprise.');
     const saved=latest('mail_config')[0]||{};
-    const config={revision:saved.revision||0,prepare:saved.prepare!==false,reply:saved.reply===true,ask:saved.ask!==false,style:saved.style||'professional',signature:saved.signature||'',details:saved.details||'',autoSend:false};
+    const config={revision:saved.revision||0,prepare:saved.prepare!==false,reply:saved.reply===true,ask:saved.ask!==false,questionMode:saved.ask===false?'off':saved.questionMode==='auto'?'auto':'review',style:saved.style||'professional',signature:saved.signature||'',details:saved.details||'',autoSend:false};
     if(command==='mail.configure'){
       if(p.revision!==config.revision)throw Error('Réglages modifiés. Actualisez la page.');
       if(p.autoSend!==false||typeof p.prepare!=='boolean'||typeof p.ask!=='boolean'||(p.reply!==undefined&&typeof p.reply!=='boolean')||!['professional','warm','brief'].includes(p.style))throw Error('Autorisation ou style invalide.');
-      const next={revision:config.revision+1,prepare:p.prepare,ask:p.ask,reply:p.reply??config.reply,autoSend:false,style:p.style,signature:clean(p.signature,600),details:clean(p.details,1000)};
+      const questionMode=p.questionMode??(p.ask?'review':'off');
+      if(!['auto','review','off'].includes(questionMode)||p.ask!==(questionMode!=='off')||(questionMode==='auto'&&p.confirmAutomaticQuestions!==true))throw Error('Confirmez le mode de traitement des questions.');
+      const next={revision:config.revision+1,prepare:p.prepare,ask:p.ask,questionMode,reply:p.reply??config.reply,autoSend:false,style:p.style,signature:clean(p.signature,600),details:clean(p.details,1000)};
       return write('mail_config','company',next,{config:next});
     }
     const related=new Map();
-    for(const e of events)if(['mail_result','mail_claim','mail_draft_result','mail_draft_claim'].includes(e.kind))related.set(e.kind+':'+e.entity,e.data);
+    for(const e of events)if(['mail_result','mail_claim','mail_draft_result','mail_draft_claim','mail_question_decision'].includes(e.kind)&&!related.has(e.kind+':'+e.entity))related.set(e.kind+':'+e.entity,e.data);
+    const mailRows=rows.filter(r=>r.scope===req.scope&&r.kind==='mail_ingest'&&r.payload).sort((a,b)=>a.id-b.id);
+    const thread=b=>JSON.stringify([b.mailboxId,b.threadId||b.messageKey,b.from]);
+    const newest=new Map();
+    for(const row of mailRows)newest.set(thread(JSON.parse(row.payload)),row.entity);
+    const stateOf=(row,b)=>{
+      const plan=b.draftPlan,key=row.entity;
+      if(!plan)return '';
+      const result=related.get('mail_draft_result:'+key);
+      if(result)return result.status==='sent'?'sent':result.status==='created'?'created':'unknown';
+      if(related.has('mail_draft_claim:'+key))return 'unknown';
+      if(plan.revision!==config.revision||newest.get(thread(b))!==key)return 'expired';
+      if(plan.type!=='question'||!['review','auto'].includes(plan.delivery))return 'planned';
+      if(!config.ask||plan.to!==b.from||plan.threadId!==b.threadId||key!==b.messageKey)return 'expired';
+      if(plan.delivery==='auto')return config.questionMode==='auto'?'automatic':'expired';
+      const decision=related.get('mail_question_decision:'+key);
+      return decision?(decision.action==='approve'?'approved':'ignored'):'review';
+    };
+    if(command==='mail.decide'){
+      const row=mailRows.find(r=>r.entity===p.key);
+      if(!row||!UUID.test(req.requestId)||!['approve','ignore'].includes(p.action))throw Error('Décision invalide.');
+      const b=JSON.parse(row.payload);
+      if(stateOf(row,b)!=='review'||p.revision!==config.revision)throw Error('Cette question a changé. Actualisez le rapport.');
+      if(p.action==='approve'&&(p.confirm!==true||p.body!==b.draftPlan.body||p.to!==b.from))throw Error('Vérifiez le message et le destinataire.');
+      return write('mail_question_decision',row.entity,{action:p.action,revision:config.revision},{decision:p.action});
+    }
     const groups=new Map(),seen=new Set();
     for(const row of rows.filter(r=>r.scope===req.scope&&r.kind==='mail_ingest'&&r.payload).sort((a,b)=>a.id-b.id)){
       if(seen.has(row.entity))continue;
@@ -116,8 +143,7 @@ function service(req, rows, token, now=new Date().toISOString()) {
       const g=groups.get(key)||{from:b.from,subject:b.subject,items:[],ids:[],category:b.category};
       if(b.quote?.quoteId&&b.quote.dossierId===b.dossier?.dossierId&&!g.ids.includes(b.quote.quoteId))g.ids.push(b.quote.quoteId);
       if(b.category==='quote_request')g.category=b.category;
-      const drafted=related.has('mail_draft_result:'+row.entity);
-      g.items.push({category:b.category,at:b.receivedAt||b.createdAt,summary:b.summary||b.reason,draftType:b.draftPlan?.type||'question',body:b.draftPlan?.body||'',draft:drafted?'created':related.has('mail_draft_claim:'+row.entity)?'unknown':b.draftPlan?'planned':'',notice:b.notice||''});
+      g.items.push({category:b.category,at:b.receivedAt||b.createdAt,summary:b.summary||b.reason,draftType:b.draftPlan?.type||'question',body:b.draftPlan?.body||'',key:row.entity,draft:stateOf(row,b),notice:b.notice||''});
       groups.delete(key);groups.set(key,g);
     }
     const report=[...groups.values()].reverse().map(g=>({...g,documents:g.ids.map(id=>{
