@@ -1323,3 +1323,24 @@ main:has(> .quick-home){max-width:1120px}
 .quick-choices .quick-icon{width:40px;height:40px;flex:none;border-radius:12px}
 #shortcuts-editor .actions{position:sticky;bottom:-26px;background:var(--surface);padding:16px 0;margin-top:12px}
 @media(max-width:760px){.quick-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.quick-card,.quick-add{padding:18px;min-height:195px;border-radius:21px}.quick-card h2{font-size:16px;margin-top:22px}.quick-card p{font-size:12px}.quick-arrow{right:12px;bottom:16px}.quick-soon{position:static;display:block;margin-top:10px}.quick-card:has(.quick-soon) h2{margin-top:10px}.quick-heading{gap:20px}.quick-status{margin-top:20px}#shortcuts-editor{padding:20px}#shortcuts-editor .actions{bottom:-20px}}
+
+/* Agent Mail */
+.am-page{max-width:920px;margin:auto;overflow-wrap:anywhere}
+.am-page .list-heading{margin-top:32px;flex-wrap:wrap}
+.am-page .actions{flex-wrap:wrap;gap:10px}
+.am-box{background:var(--surface);border:1px solid var(--border);border-radius:16px;margin:12px 0;padding:18px 22px;scroll-margin-top:100px}
+.am-box summary{cursor:pointer;font-weight:600;line-height:1.55}
+.am-box summary small{display:block;color:var(--muted);font-weight:400;margin:6px 0 0 18px}
+.am-box section,.am-row{border-top:1px solid var(--border);padding:16px 0 0;margin-top:16px}
+.am-box p{white-space:pre-line;line-height:1.6;color:var(--label)}
+.am-box form{display:grid;gap:14px}
+.am-box form>label{display:grid;gap:8px}
+.am-box textarea,.am-page select{background:var(--field);color:var(--ink);border:1px solid var(--outline);padding:10px;border-radius:9px;max-width:100%;font:inherit}
+.am-row{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.am-row label{display:flex;align-items:center;gap:10px;cursor:pointer}
+.am-row input[type=checkbox]{width:18px;height:18px;flex:none;accent-color:var(--link)}
+.am-info summary{display:grid;place-items:center;list-style:none;width:23px;height:23px;border:1px solid currentColor;border-radius:50%;font:italic 600 15px Georgia}
+.am-info summary::-webkit-details-marker{display:none}
+.am-info[open]{flex-basis:100%}
+.am-danger,.am-danger label{color:var(--danger);font-weight:600}
+.am-link{display:block;color:var(--link);font-size:.82rem;margin-top:5px;line-height:1.4}
