@@ -28,8 +28,16 @@ const AgentMail = (() => {
     if (!owner || !panel?.isConnected || panel.getAttribute('aria-busy') === 'true') return;
     const message = panel.querySelector('[role=status]');
     const connect = panel.querySelector('[data-mail-action=connect]');
+    const address=panel.closest('[data-am-connection]').querySelector('[data-am-address]');
+    const refresh=()=>{
+      const root=document.querySelector('[data-am-report]');
+      if(!root)return;
+      const list=root.querySelector('[data-am-list]');
+      if(list)list.replaceChildren();
+      root.querySelector('[data-am-refresh]')?.click();
+    };
     const disconnect=panel.querySelector('[data-mail-action=disconnect]');
-    if(action==='disconnect'&&(!panel.dataset.revision||!window.confirm('Déconnecter la boîte Gmail partagée de cette entreprise et retirer ses associations Gmail dans Nango ? Les nouvelles collectes et les réponses en attente seront arrêtées. Vos messages, dossiers et devis seront conservés.')))return;
+    if(action==='disconnect'&&(!panel.dataset.revision||!window.confirm('Déconnecter '+(address.textContent||'la boîte Gmail partagée de cette entreprise')+' et retirer ses associations Gmail dans Nango ? Les nouvelles collectes et les réponses en attente seront arrêtées. Vos messages, dossiers et devis seront conservés.')))return;
     const current = () => panel.isConnected && owner === identity();
     const busy = value => {
       panel.setAttribute('aria-busy', String(value));
@@ -58,15 +66,20 @@ const AgentMail = (() => {
         connect.hidden=false;
         connect.textContent='Connecter une autre boîte Gmail';
         message.textContent=result.removed?'Boîte déconnectée. Vous pouvez associer une autre boîte Gmail.':'Boîte déconnectée de Cognalys. Une autorisation peut subsister dans Nango. Vous pouvez connecter une autre boîte ou retirer l’ancien accès depuis votre compte Google.';
-        const report=document.querySelector('[data-am-refresh]');
-        if(report)report.click();
+        address.textContent='';
+        refresh();
       } else if (result.connected === true) {
         panel.dataset.revision=result.revision||'';
         disconnect.hidden=!result.revision;
         if(popup&&!popup.closed)popup.close();
         connect.hidden = true;
         message.textContent = result.needsReconnect?'Connexion Gmail à renouveler. Déconnectez la boîte pour la remplacer.':'Boîte Gmail associée à votre entreprise. Relève automatique toutes les 15 minutes.';
+        const changed=!!waitingFor||address.textContent!==(result.email||'');
+        address.textContent=result.email||'';
+        if(result.email)message.textContent=result.labelReady?'Boîte associée. Le libellé « Cognalys - Demandes de devis » est prêt.':'Boîte associée. Le libellé Gmail sera vérifié à la prochaine relève.';
+        else if(!result.needsReconnect)message.textContent='Boîte associée. Adresse indisponible pour le moment.';
         waitingFor = null;
+        if(changed)refresh();
       } else if (action === 'connect') {
         const link = trustedLink(result.connectLink);
         if (!popup) { window.location.assign(link); return; }
@@ -76,6 +89,7 @@ const AgentMail = (() => {
         waitingFor = owner;
         message.textContent = 'Terminez la connexion dans Google, puis revenez ici pour la vérifier.';
       } else if (result.connected === false) {
+        address.textContent='';
         connect.hidden = false;
         message.textContent = 'Aucune boîte Gmail associée pour le moment.';
       } else throw Error();
@@ -109,7 +123,7 @@ const AgentMail = (() => {
   function link(q){
     if(q?.source!=='email')return '';
     const label='Devis généré par l’agent Mail';
-    return identity()?'<a class="am-link" href="#agent-mail/'+encodeURIComponent(q.quoteId)+'">'+label+' ↗</a>':'<span class="am-link">'+label+'</span>';
+    return identity()&&q.activeMail!==false?'<a class="am-link" href="#agent-mail/'+encodeURIComponent(q.quoteId)+'">'+label+' ↗</a>':'<span class="am-link">'+label+'</span>';
   }
   function options(c){
     const row=(key,label,help)=>'<div class="am-row"><label><input type="checkbox" name="'+key+'" '+(c[key]?'checked':'')+'> '+label+'</label>'+info(help)+'</div>';
@@ -133,16 +147,21 @@ const AgentMail = (() => {
     const owner=identity();
     if(!owner)return '<h1>Agent Mail</h1>'+controls();
     queueMicrotask(()=>loadReport(document.querySelector('[data-am-report]'),s,owner,revise));
-    return '<div class="am-page"><h1>Agent Mail</h1><p class="lead">Demandes de devis · Relève toutes les 15 minutes</p><details class="am-box" data-am-connection><summary>Connexion Gmail</summary>'+controls()+'</details><div data-am-report>Chargement du rapport…</div></div>';
+    return '<div class="am-page"><h1>Agent Mail</h1><p class="lead">Demandes de devis · Relève toutes les 15 minutes</p><details class="am-box" data-am-connection><summary>Connexion Gmail <span class="reference" data-am-address></span></summary>'+controls()+'</details><div data-am-report>Chargement du rapport…</div></div>';
   }
   async function loadReport(root,s,owner,revise){
-    const current=()=>root?.isConnected&&owner===identity();
+    if(!root)return;
+    const requestId=Symbol();
+    root.mailRequest=requestId;
+    const current=()=>root.isConnected&&root.mailRequest===requestId&&owner===identity();
     if(!current())return;
     const expectedScope=CognalysAuth.state.access.scope;
     try{
-      const {report:received,config}=await QuoteAPI.call(s.sessionId,'mail.report',{expectedScope});
+      const {report:received,config,mailboxAddress}=await QuoteAPI.call(s.sessionId,'mail.report',{expectedScope});
       const report=received.filter(g=>g.category==='quote_request');
       if(!current())return;
+      const address=root.closest('.am-page').querySelector('[data-am-address]');
+      if(address)address.textContent=mailboxAddress||'';
       const target=location.hash.split('/')[1];
       const pending=report.reduce((n,g)=>n+g.documents.filter(d=>d.status==='draft'||d.status==='earlier').length,0);
       root.innerHTML=options(config)+`<div class="list-heading"><h2>Demandes de devis</h2><button class="secondary" data-am-refresh>Actualiser</button></div>
