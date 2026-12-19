@@ -139,7 +139,7 @@ const AgentMail = (() => {
         ${d.sent?'<p>Message transmis avec le devis</p><p>'+escape(d.sent)+'</p>':''}
         ${d.missing.length?'<p>À compléter · '+escape(d.missing.join(', '))+'</p>':''}
         <div class="actions"><button class="secondary" data-am-doc="${escape(d.token)}" data-op="preview">Voir le PDF</button><button class="secondary" data-am-doc="${escape(d.token)}" data-op="revise">Corriger</button>
-        ${['draft','earlier'].includes(d.status)?'<button class="primary" data-op="send" data-am-doc="'+escape(d.token)+'">Relire et envoyer</button>':''}</div></section>`).join('')}</details>`).join('')||'<p class="am-box">Aucun échange pour cette sélection.</p>';
+        </div></section>`).join('')}</details>`).join('')||'<p class="am-box">Aucun échange pour cette sélection.</p>';
       }
       draw('');
       if(target)list.querySelector('[data-am-target]')?.scrollIntoView({block:'start'});
@@ -151,7 +151,7 @@ const AgentMail = (() => {
           const {quote}=await QuoteAPI.call(s.sessionId,'quote.find',{token:b.dataset.amDoc});
           if(!current())return;
           if(b.dataset.op==='preview')return await QuotePDF.action(s.sessionId,quote,'preview');
-          if(b.dataset.op==='send')return SendQuote.open({quote,sessionId:s.sessionId,config});
+
           revise(quote);
         }catch(error){if(current())b.textContent=error.message;}
       };
