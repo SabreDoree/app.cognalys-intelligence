@@ -156,7 +156,7 @@ const Views = (() => {
               <div class="identity">${avatar(x.clientName)}
                 <div><h2>${esc(x.clientName||'Client à préciser')}</h2><p>${esc(x.prestation||'Prestation à préciser')}</p></div>
               </div>
-              <div class="meta"><span class="tag ${x.surface?'blue':'amber'}">${esc(x.surface||'Surface à préciser')}</span><span class="reference">${esc(x.dossierId)}</span></div>
+              <div class="meta"><span class="tag ${x.surface?'blue':'amber'}">${esc(x.surface||'Surface à préciser')}</span><span class="reference">${esc(x.dossierId)}</span></div>${AgentMail.link(s.quotes.find(q=>q.dossierId===x.dossierId&&q.source==="email"))}
               <div class="row-actions">
                 <button class="secondary" data-edit-dossier="${esc(x.dossierId)}">${icon('pen',16)}Modifier</button>
                 <button class="secondary accent" data-compose="${esc(x.dossierId)}">${icon('plus',17)}Créer un devis</button>
@@ -202,7 +202,7 @@ const Views = (() => {
             <div class="identity">
               <span class="doc-mark" aria-hidden="true">${icon('file',22)}</span>
               <div><h3>${esc(q.clientName||'Client à préciser')}</h3>
-              <span class="reference">${esc(id)}</span></div>
+              <span class="reference">${esc(id)}</span>${AgentMail.link(q)}</div>
               <div class="amount ${priced?'':'pending'}"><strong>${money(q.ttcCents)}</strong>${priced?'<small>TTC</small>':''}</div>
             </div>
             <p class="items">${q.lines.map(l=>esc(l.label)+' × '+esc(l.quantity)).join(' · ')}</p>
