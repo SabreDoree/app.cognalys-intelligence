@@ -90,6 +90,7 @@ function service(req, rows, token, now=new Date().toISOString()) {
   const decorate=q=>({...q,client:{...q.client,email_client:clientEmail(q)},lines:quoteLines(q),current:current(q).some(x=>x.token===q.token),conflict:current(q).length>1,stale:dossiers.find(d=>d.dossierId===q.dossierId)?.revision!==q.client.revision});
   const out=result=>({result:{ok:true,...result},write:false,pdf:false});
   const write=(kind,entity,data,result,pdf=false)=>({result:{ok:true,...result},write:true,pdf,event:{scope:req.scope,kind,entity,requestId:req.requestId,payload:JSON.stringify({...data,_audit:{action:command,actorUid:req.actor?.uid||null,actorEmail:req.actor?.email||'',source:req.source||'app',createdAt:now,entity,version:data.version||data.revision||null},_request:JSON.stringify({command,params:p})})}});
+  const generation=latest('mail_link')[0]?.generation||'';
   if(command==='mail.compose'){
     if(req.source!=='app'||req.scope!==p.expectedScope||!['manager','member'].includes(req.actor?.role))throw Error('Envoi non autorisé dans cet espace.');
     const c=latest('mail_config')[0]||{};
@@ -119,7 +120,7 @@ function service(req, rows, token, now=new Date().toISOString()) {
       const result=related.get('mail_draft_result:'+key);
       if(result)return result.status==='sent'?'sent':result.status==='created'?'created':'unknown';
       if(related.has('mail_draft_claim:'+key))return 'unknown';
-      if(plan.revision!==config.revision||newest.get(thread(b))!==key)return 'expired';
+      if((b.generation||'')!==generation||plan.revision!==config.revision||newest.get(thread(b))!==key)return 'expired';
       if(plan.type!=='question'||!['review','auto'].includes(plan.delivery))return 'planned';
       if(!config.ask||plan.to!==b.from||plan.threadId!==b.threadId||key!==b.messageKey)return 'expired';
       if(plan.delivery==='auto')return config.questionMode==='auto'?'automatic':'expired';
@@ -172,8 +173,8 @@ function service(req, rows, token, now=new Date().toISOString()) {
     const prior=events.filter(e=>e.requestId===req.requestId);
     if(prior.length){if(prior.some(e=>e.data.signature!==signature))throw Error('Identifiant d’envoi déjà utilisé pour une autre opération.');const result=prior.findLast(e=>e.kind==='mail_result'),confirmation=prior.findLast(e=>e.kind==='mail_confirmation');return out({delivery:result?result.data.status:'unknown',confirmation:confirmation?confirmation.data.status:'unknown',replayed:true});}
     const audit={action:'quote.send_requested',actorUid:req.actor?.uid,actorEmail:req.actor?.email,source:'app',createdAt:now,entity:quote.quoteId,version:quote.version};
-    const originalSubject=String(quote.mailSubject||'').replace(/^re:[ ]*/i,'').trim().toLowerCase();const replySubject=subject.replace(/^re:[ ]*/i,'').trim().toLowerCase();const sameThread=to.toLowerCase()===String(quote.mailFrom||'').toLowerCase()&&quote.source==='email'&&originalSubject&&originalSubject===replySubject&&/^[a-f0-9]{8,64}$/i.test(quote.mailThreadId||'')&&/^<[^<>\r\n]+>$/.test(quote.mailMessageId||'');
-    const payload={signature,to,subject,message,confirmationTo,token:quote.token,numero:quote.numero,threadId:sameThread?quote.mailThreadId:'',inReplyTo:sameThread?quote.mailMessageId:'',references:sameThread?String(quote.mailReferences||'').replace(/[\r\n]/g,' ').slice(0,500):'',_audit:audit};
+    const originalSubject=String(quote.mailSubject||'').replace(/^re:[ ]*/i,'').trim().toLowerCase();const replySubject=subject.replace(/^re:[ ]*/i,'').trim().toLowerCase();const sameThread=(quote.mailGeneration||'')===generation&&to.toLowerCase()===String(quote.mailFrom||'').toLowerCase()&&quote.source==='email'&&originalSubject&&originalSubject===replySubject&&/^[a-f0-9]{8,64}$/i.test(quote.mailThreadId||'')&&/^<[^<>\r\n]+>$/.test(quote.mailMessageId||'');
+    const payload={generation,signature,to,subject,message,confirmationTo,token:quote.token,numero:quote.numero,threadId:sameThread?quote.mailThreadId:'',inReplyTo:sameThread?quote.mailMessageId:'',references:sameThread?String(quote.mailReferences||'').replace(/[\r\n]/g,' ').slice(0,500):'',_audit:audit};
     return {write:false,pdf:false,mail:true,result:{ok:true},mailPlan:payload,claimEvent:{scope:req.scope,kind:'mail_claim',entity:quote.quoteId,requestId:req.requestId,payload:JSON.stringify(payload)}};
   }
   const isWrite=['settings.save','catalog.save','catalog.delete','dossier.save','quote.create','quote.revise'].includes(command);
@@ -287,7 +288,7 @@ function service(req, rows, token, now=new Date().toISOString()) {
     const htCents=lines.reduce((s,l)=>s+l.htCents,0),vatCents=lines.reduce((s,l)=>s+l.vatCents,0);
     const quoteId=old?.quoteId||'DEV-'+now.slice(0,10).replace(/-/g,'')+'-'+token.replace(/-/g,'').slice(0,12).toUpperCase();
     const version=(old?.version||0)+1;
-    const quote={...(old?.source==='email'?{documentType:'mail-draft',title:old.title,mailSubject:old.mailSubject,mailFrom:old.mailFrom,mailThreadId:old.mailThreadId,mailMessageId:old.mailMessageId,mailReferences:old.mailReferences,source:'email',needsReview:false}:old?.documentType==='estimate'?{documentType:'estimate',title:old.title,source:old.source||'formulaire-clair-soin'}:{}),missingInformation:legalWarnings(presentation,client),validUntil:new Date(new Date(now).getTime()+(presentation.validityDays||30)*86400000).toISOString(),presentation:JSON.parse(JSON.stringify(presentation)),quoteId,numero:quoteId+'-V'+version,token,version,parentToken:old?.token||null,dossierId:client.dossierId,clientName:client.clientName,client:{...client},sessionId:req.sessionId,createdAt:now,lines,htCents,vatCents,ttcCents:htCents+vatCents,status:'brouillon',reason:clean(p.reason||'Création',500)};
+    const quote={...(old?.source==='email'?{documentType:'mail-draft',title:old.title,mailGeneration:old.mailGeneration,mailSubject:old.mailSubject,mailFrom:old.mailFrom,mailThreadId:old.mailThreadId,mailMessageId:old.mailMessageId,mailReferences:old.mailReferences,source:'email',needsReview:false}:old?.documentType==='estimate'?{documentType:'estimate',title:old.title,source:old.source||'formulaire-clair-soin'}:{}),missingInformation:legalWarnings(presentation,client),validUntil:new Date(new Date(now).getTime()+(presentation.validityDays||30)*86400000).toISOString(),presentation:JSON.parse(JSON.stringify(presentation)),quoteId,numero:quoteId+'-V'+version,token,version,parentToken:old?.token||null,dossierId:client.dossierId,clientName:client.clientName,client:{...client},sessionId:req.sessionId,createdAt:now,lines,htCents,vatCents,ttcCents:htCents+vatCents,status:'brouillon',reason:clean(p.reason||'Création',500)};
     return write('quote',quoteId,quote,{quote:{...quote,current:true,conflict:false,stale:false}},true);
   }
   throw Error('Commande inconnue.');
