@@ -107,13 +107,13 @@ function service(req, rows, token, now=new Date().toISOString()) {
   if(command==='mail.decide'||command==='mail.report'||command==='mail.configure'){
     if(req.source!=='app'||req.actor?.role!=='manager'||p.expectedScope!==req.scope)throw Error('Accès réservé au responsable de cette entreprise.');
     const saved=latest('mail_config')[0]||{};
-    const config={revision:saved.revision||0,prepare:saved.prepare!==false,reply:saved.reply===true,ask:saved.ask!==false,questionMode:saved.ask===false?'off':saved.questionMode==='auto'?'auto':'review',style:saved.style||'professional',signature:saved.signature||'',details:saved.details||'',autoSend:false};
+    const config={revision:saved.revision||0,prepare:saved.prepare!==false,reply:saved.reply===true,ask:saved.ask!==false,questionMode:saved.ask===false?'off':saved.questionMode==='auto'?'auto':'review',style:saved.style||'professional',signature:saved.signature||'',details:saved.details||'',memory:saved.memory||'',autoSend:false};
     if(command==='mail.configure'){
       if(p.revision!==config.revision)throw Error('Réglages modifiés. Actualisez la page.');
       if(p.autoSend!==false||typeof p.prepare!=='boolean'||typeof p.ask!=='boolean'||(p.reply!==undefined&&typeof p.reply!=='boolean')||!['professional','warm','brief'].includes(p.style))throw Error('Autorisation ou style invalide.');
       const questionMode=p.questionMode??(p.ask?'review':'off');
       if(!['auto','review','off'].includes(questionMode)||p.ask!==(questionMode!=='off')||(questionMode==='auto'&&p.confirmAutomaticQuestions!==true))throw Error('Confirmez le mode de traitement des questions.');
-      const next={revision:config.revision+1,prepare:p.prepare,ask:p.ask,questionMode,reply:p.reply??config.reply,autoSend:false,style:p.style,signature:clean(p.signature,600),details:clean(p.details,1000)};
+      const next={revision:config.revision+1,prepare:p.prepare,ask:p.ask,questionMode,reply:p.reply??config.reply,autoSend:false,style:p.style,signature:clean(p.signature,600),details:clean(p.details,1000),memory:p.memory===undefined?config.memory:clean(p.memory,2000)};
       return write('mail_config','company',next,{config:next});
     }
     const related=new Map();
@@ -165,7 +165,14 @@ function service(req, rows, token, now=new Date().toISOString()) {
       const q=quotes.findLast(q=>q.quoteId===id);
       return {id,numero:q?.numero,token:q?.token,missing:q?.missingInformation||[],status:result?.status==='accepted'?(claim?.token===q?.token?'accepted':'earlier'):claim?'unknown':'draft',sent:result?.status==='accepted'?claim?.message:''};
     })}));
-    return out({config,report,mailboxAddress:mailbox?.mailboxAddress||''});
+    const cursor=events.filter(e=>e.kind==='mail_cursor'&&visible(e.data)&&e.data.created===mailbox.created)
+      .map(e=>e.data).sort((a,b)=>b.checkedAt-a.checkedAt)[0];
+    const sync=mailbox?{
+      checkedAt:cursor?.checkedAt||null,partial:cursor?.partial===true,
+      pendingLabels:cursor?.pending?.length||0,
+      pendingAnalysis:events.filter(e=>e.kind==='mail_queue'&&visible(e.data)).length
+    }:null;
+    return out({config,report,sync,mailboxAddress:mailbox?.mailboxAddress||''});
   }
   if(command==='audit.list')return out({events:events.filter(e=>!p.entity||e.entity===p.entity).filter(e=>e.data._audit).map(e=>({...e.data._audit,eventId:e.id})).reverse().slice(0,200)});
   const lookup=(list,ref,fields)=>list.filter(r=>fields.some(f=>norm(r[f])&&norm(r[f])===norm(ref)));
