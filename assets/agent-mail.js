@@ -117,8 +117,8 @@ const AgentMail = (() => {
   });
   const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
   const labels={quote_request:'Demande de devis',advertising:'Publicité',spam:'Indésirable',review:'À vérifier',other:'Autre'};
-  const statuses={draft:'Brouillon · non envoyé',accepted:'Envoi accepté',earlier:'Version précédente envoyée',unknown:'Envoi à vérifier'};
-  const questions={review:'Brouillon à approuver',automatic:'Envoi automatique prévu à la prochaine relève',approved:'Approuvé · envoi prévu à la prochaine relève',ignored:'Ignoré',expired:'Brouillon obsolète · aucun envoi',sent:'Envoi accepté par Gmail',planned:'Brouillon Gmail en préparation',unknown:'Résultat à vérifier dans Gmail',created:'Brouillon créé dans Gmail'};
+  const statuses={draft:'Devis prêt à envoyer',accepted:'Envoi accepté',earlier:'Version précédente envoyée',unknown:'Envoi à vérifier'};
+  const questions={review:'Brouillon Gmail à approuver',automatic:'Envoi automatique en cours · confirmation Gmail attendue',approved:'Approuvé · envoi en cours',discarding:'Suppression du brouillon en cours',ignored:'Refusé · brouillon supprimé',expired:'Brouillon obsolète · aucun envoi',sent:'Envoi accepté par Gmail',planned:'Brouillon Gmail en préparation',unknown:'Résultat à vérifier dans Gmail',created:'Brouillon créé dans Gmail'};
   const info=t=>'<details class="am-info"><summary aria-label="Explication">i</summary><p>'+escape(t)+'</p></details>';
   function link(q){
     if(q?.source!=='email')return '';
@@ -129,11 +129,11 @@ const AgentMail = (() => {
     const row=(key,label,help)=>'<div class="am-row"><label><input type="checkbox" name="'+key+'" '+(c[key]?'checked':'')+'> '+label+'</label>'+info(help)+'</div>';
     return `<details class="am-box"><summary>Autorisations et rédaction</summary>
       <form data-am-form>
-      ${row('prepare','Préparer les devis en brouillon','Utilise votre catalogue et le moteur de devis. Si vous décochez cette option, les demandes restent visibles dans le rapport.')}
+      ${row('prepare','Préparer les devis en brouillon','Le devis est créé après réception des prestations, quantités, adresses et téléphone. Si vous décochez cette option, les demandes restent visibles dans le rapport.')}
       ${row('reply','Préparer un accusé de réception dans Gmail','L’agent rédige un accusé de réception pour une demande ou des précisions. Vous vérifiez le brouillon dans Gmail et décidez de l’envoyer.')}
       <div class="am-row"><strong>Questions pour compléter le devis</strong>${info('L’agent demande uniquement les informations manquantes, par exemple le téléphone, les adresses de facturation et d’intervention ou les quantités. Les réponses incertaines restent à valider.')}</div>
       <label>Que doit faire l’agent quand il manque une information ?
-        <select name="questionMode">${Object.entries({review:'Préparer un brouillon à approuver dans l’application',auto:'Envoyer les questions sans mon approbation',off:'Ne pas préparer de questions'}).map(([v,t])=>'<option value="'+v+'" '+(v===(c.questionMode||'review')?'selected':'')+'>'+t+'</option>').join('')}</select>
+        <select name="questionMode">${Object.entries({review:'Créer un brouillon Gmail à approuver dans Agent Mail',auto:'Envoyer les questions sans mon approbation',off:'Ne pas préparer de questions'}).map(([v,t])=>'<option value="'+v+'" '+(v===(c.questionMode||'review')?'selected':'')+'>'+t+'</option>').join('')}</select>
       </label>
       <p>En mode automatique, l’agent poursuit l’échange tant que le client apporte des précisions. Il demande seulement ce qui manque et vous laisse la main si la réponse est ambiguë ou répétitive. Les réglages s’appliquent aux nouveaux messages et annulent les questions en attente.</p>
       <div class="am-row am-danger"><label><input type="checkbox" disabled> Autoriser l’agent à envoyer le devis à ma place · Déconseillé</label>${info('Un prix, un destinataire ou une quantité erronés peuvent engager votre entreprise. Prenez le temps de maîtriser l’outil et de relire chaque devis. L’envoi automatique est verrouillé.')}</div>
@@ -173,7 +173,7 @@ const AgentMail = (() => {
         const groups=report.filter(g=>!filter||filter==='reviewQuestions'&&g.items.some(i=>i.draft==='review')||(filter==='pending'?g.documents.some(d=>['draft','earlier'].includes(d.status)):g.items.some(i=>i.category===filter)));
         list.innerHTML=groups.map(g=>`<details class="am-box" ${g.ids.includes(target)?'open data-am-target':''}>
         <summary>${g.items.some(i=>i.draft==='review')?'<span class="tag amber">Question à approuver</span> ':''}<span class="tag blue">${escape(labels[g.category]||'Autre')}</span> ${escape(g.subject||'Sans objet')}<small>${escape(g.from)} · ${g.items.length} message(s) ${g.documents.map(d=>' · '+statuses[d.status]).join('')}</small></summary>
-        ${g.items.map(i=>`<section><strong>${escape(labels[i.category])} · ${escape(new Date(i.at).toLocaleString('fr-FR'))}</strong><p>${escape(i.summary||'Aucun résumé disponible.')}</p>${i.notice?'<p>'+escape(i.notice)+'</p>':''}${i.body?'<strong>'+(i.draftType==='reply'?'Réponse · ':'Question · ')+escape(questions[i.draft])+'</strong><p>'+escape(i.body)+'</p>'+(i.draft==='review'?'<div class="actions"><button class="primary" data-am-vote="approve" data-key="'+escape(i.key)+'">Approuver et envoyer</button><button class="secondary" data-am-vote="ignore" data-key="'+escape(i.key)+'">Ignorer</button><span role="status"></span></div>':''):''}</section>`).join('')}
+        ${g.items.map(i=>`<section><strong>${escape(labels[i.category])} · ${escape(new Date(i.at).toLocaleString('fr-FR'))}</strong><p>${escape(i.summary||'Aucun résumé disponible.')}</p>${i.notice?'<p>'+escape(i.notice)+'</p>':''}${i.body&&i.draft!=='ignored'?'<strong>'+(i.draftType==='reply'?'Réponse · ':'Question · ')+escape(questions[i.draft])+'</strong><p>'+escape(i.body)+'</p>'+(i.draft==='review'?'<div class="actions"><button class="primary" style="background:#ffcf47;color:#241900;border-color:#dea80c" data-am-vote="approve" data-key="'+escape(i.key)+'">Approuver le message</button><button class="secondary" style="background:#b91c32;color:#fff;border-color:#b91c32" data-am-vote="ignore" data-key="'+escape(i.key)+'">Refuser et supprimer le brouillon</button><span role="status"></span></div>':''):''}</section>`).join('')}
         ${g.documents.map(d=>`<section><strong>${escape(d.numero)} · ${escape(statuses[d.status])}</strong>
         ${d.sent?'<p>Message transmis avec le devis</p><p>'+escape(d.sent)+'</p>':''}
         ${d.missing.length?'<p>À compléter · '+escape(d.missing.join(', '))+'</p>':''}
@@ -190,9 +190,11 @@ const AgentMail = (() => {
           const key=vote.dataset.key,action=vote.dataset.amVote;
           const g=report.find(g=>g.items.some(i=>i.key===key)),item=g?.items.find(i=>i.key===key);
           if(item?.draft!=='review')return;
-          if(action==='approve'&&!window.confirm('Envoyer ces questions à '+g.from+' à la prochaine relève ?\n\n'+item.body))return;
+          if(action==='ignore'&&!window.confirm('Supprimer ce brouillon de réponse dans Gmail ? Le message reçu sera conservé.'))return;
+          if(action==='approve'&&!window.confirm('Envoyer maintenant à '+g.from+' le texte affiché ici ? Les modifications faites dans Gmail seront remplacées.\n\n'+item.body))return;
           const zone=vote.parentElement;
           zone.querySelectorAll('button').forEach(b=>b.disabled=true);
+          zone.querySelector('[role=status]').textContent=action==='approve'?'Envoi en cours…':'Suppression en cours…';
           try{
             await QuoteAPI.call(s.sessionId,'mail.decide',{expectedScope,key,action,revision:config.revision,confirm:action==='approve',body:item.body,to:g.from});
             if(current())await loadReport(root,s,owner,revise);
