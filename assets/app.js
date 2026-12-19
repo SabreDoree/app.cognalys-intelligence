@@ -41,10 +41,11 @@
  let s=fresh(startSession());
  function go(hash){location.hash=hash;}
  function toast(text){const el=document.querySelector('#toast');el.textContent=text;el.classList.add('visible');clearTimeout(toastClock);toastClock=setTimeout(()=>el.classList.remove('visible'),4000);}
+ function reviseQuote(q){if(!q)return;s.quoteDraft={token:q.token,client:Object.fromEntries(['prenom_client','nom_client','email_client','telephone_client','prestation','surface','frequence','adresse_chantier','adresse_facturation','notes'].map(k=>[k,q.client[k]||''])),lines:q.lines.map(l=>({...l})),reason:''};go('devis');}
  function render(focus=false){
   const account=CognalysAuth.state;const adminNav=document.querySelector('#admin-nav');if(adminNav){adminNav.hidden=!account.access?.isAdmin;adminNav.style.display=account.access?.isAdmin?'':'none';}
   // État visuel de la navigation mobile et de la barre latérale.
-  const route=location.hash.slice(1)||'accueil';
+  const route=location.hash.startsWith('#agent-mail/')?'agent-mail':location.hash.slice(1)||'accueil';
   const navRoute=({dossiers:'formulaire',verification:'formulaire',devis:'devis-pdf',espace:'parametres'})[route]||route;
   document.querySelectorAll('.top nav a').forEach(link=>{
    if(link.hash==='#'+navRoute)link.setAttribute('aria-current','page');
@@ -54,7 +55,7 @@
   if(!account.ready||!account.user||!account.access?.authorized){main.innerHTML=Views.login(account,s);document.title='Connexion · Cognalys Intelligence';return;}
   page=route==='verification'?'formulaire':route;
   if(page!=='conversation')cancelCapture();
-  const views={'agent-mail':()=>Views.coming('mail'),'agent-telephonique':()=>Views.coming('phone'),rapport:()=>Views.coming('chart'),accueil:Views.home,conversation:Views.conversation,formulaire:Views.dossiers,dossiers:Views.dossiers,parametres:Views.settings,devis:Views.composer,'devis-pdf':x=>Views.pdfPanel(x,'page'),espace:Views.settings,administration:Views.administration};
+  const views={'agent-mail':()=>AgentMail.page(s,reviseQuote),'agent-telephonique':()=>Views.coming('phone'),rapport:()=>Views.coming('chart'),accueil:Views.home,conversation:Views.conversation,formulaire:Views.dossiers,dossiers:Views.dossiers,parametres:Views.settings,devis:Views.composer,'devis-pdf':x=>Views.pdfPanel(x,'page'),espace:Views.settings,administration:Views.administration};
   main.innerHTML=(views[page]||Views.home)(s);if(s.draftSaved)main.insertAdjacentHTML('afterbegin','<p class="company-help" role="status">Brouillon enregistré sur cet appareil · conservé 7 jours.</p>');const role=account.access?.role||'manager';if(role!=='manager')main.querySelectorAll('#presentation-form,#catalog-form').forEach(f=>{f.querySelectorAll('input,select,textarea,button').forEach(el=>el.disabled=true);});if(role!=='manager')main.querySelectorAll('[data-delete-catalog],[data-edit-catalog]').forEach(el=>el.disabled=true);if(role==='viewer')main.querySelectorAll('[data-revise],[data-compose],[data-edit-dossier]').forEach(el=>el.disabled=true);if(role==='viewer')main.querySelectorAll('#dossier-form,#quote-form').forEach(f=>f.querySelectorAll('input,select,textarea,button').forEach(el=>el.disabled=true));
   if(page==='conversation')main.insertAdjacentHTML('beforeend','<button class="reset" data-act="new-chat" '+(s.pending?'disabled':'')+'>Nouvelle conversation</button><section class="box">'+Views.pdfPanel(s)+'</section>');
   main.querySelectorAll('[data-list]').forEach(filterList);
@@ -283,7 +284,7 @@
   if(el.dataset.editCatalog){s.catalogDraft={...s.catalog.find(c=>c.id===el.dataset.editCatalog)};render();return;}
   if(el.dataset.deleteCatalog){const c=s.catalog.find(c=>c.id===el.dataset.deleteCatalog);operation(async()=>{await QuoteAPI.call(s.sessionId,'catalog.delete',{id:c.id,revision:c.revision});s.notice='Suppression confirmée par le serveur.';if(s.catalogDraft.id===c.id)s.catalogDraft={};await reload();});return;}
   if(el.dataset.compose){s.quoteDraft={dossierId:el.dataset.compose,lines:[{catalogId:'',quantity:''}]};go('devis');return;}
-  if(el.dataset.revise){const q=s.quotes.find(q=>q.token===el.dataset.revise);s.quoteDraft={token:q.token,client:Object.fromEntries(['prenom_client','nom_client','email_client','telephone_client','prestation','surface','frequence','adresse_chantier','adresse_facturation','notes'].map(k=>[k,q.client[k]||''])),lines:q.lines.map(l=>({...l})),reason:''};go('devis');return;}
+  if(el.dataset.revise){reviseQuote(s.quotes.find(q=>q.token===el.dataset.revise));return;}
   if(el.dataset.removeLine!==undefined){captureFields();s.quoteDraft.lines.splice(Number(el.dataset.removeLine),1);render();return;}
   switch(el.dataset.act){
    case 'close-company':s.companyDetail=null;render();break;
