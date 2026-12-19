@@ -166,7 +166,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "const {scope,uid,action}=$('Autoriser le responsable').first().json;\nconst row=$input.all().map(i=>i.json).filter(r=>r.kind==='mail_link'&&r.scope===scope&&r.entity==='company').sort((a,b)=>b.id-a.id)[0];\nconst generation=row?JSON.parse(row.payload).generation:'';\nif(row&&!generation)throw Error('Association invalide.');\nconst r=$('Lister les boîtes').first().json;\nconst list=r.body?.connections;\nconst fail=[{json:{ok:false,error:'Vérification de la boîte impossible.'}}];\nif(r.statusCode!==200||!Array.isArray(list)||list.length>=100||list.some(c=>c?.tags?.organization_id!==scope||c.tags.application!=='cognalys-mail'||c.provider_config_key!=='google-mail'||!c.connection_id))return fail;\nconst current=list.filter(c=>(c.tags.mail_generation||'')===generation);\nconst revision=generation+'|'+current.map(c=>String(c.created||'')).sort().join('|');\nif(action==='disconnect'){\n if(!current.length||$('Agent Mail').first().json.body?.revision!==revision)return fail;\n const ids=[...new Set(current.map(c=>c.connection_id))];\n if(ids.some(id=>typeof id!=='string'||!/^[a-zA-Z0-9_-]{1,200}$/.test(id)))return fail;\n return [{json:{detach:true,scope,ids,generation:'g'+Date.now()+'_'+$execution.id}}];\n}\nif(current.length||action==='status')return [{json:{ok:true,connected:!!current.length,revision,needsReconnect:current.some(c=>c.errors?.length)}}];\nreturn [{json:{create:true,payload:{allowed_integrations:['google-mail'],tags:{end_user_id:uid,organization_id:scope,application:'cognalys-mail',...(generation?{mail_generation:generation}:{})}}}}];"
+        "jsCode": "const {scope,uid,action}=$('Autoriser le responsable').first().json;\nconst row=$input.all().map(i=>i.json).filter(r=>r.kind==='mail_link'&&r.scope===scope&&r.entity==='company').sort((a,b)=>b.id-a.id)[0];\nconst generation=row?JSON.parse(row.payload).generation:'';\nif(row&&!generation)throw Error('Association invalide.');\nconst r=$('Lister les boîtes').first().json;\nconst list=r.body?.connections;\nconst fail=[{json:{ok:false,error:'Vérification de la boîte impossible.'}}];\nif(r.statusCode!==200||!Array.isArray(list)||list.length>=100||list.some(c=>c?.tags?.organization_id!==scope||c.tags.application!=='cognalys-mail'||c.provider_config_key!=='google-mail'||!c.connection_id))return fail;\nconst current=list.filter(c=>(c.tags.mail_generation||'')===generation);\nconst revision=generation+'|'+current.map(c=>String(c.created||'')).sort().join('|');\nif(action==='disconnect'){\n if(!current.length||$('Agent Mail').first().json.body?.revision!==revision)return fail;\n const ids=[...new Set(current.map(c=>c.connection_id))];\n if(ids.some(id=>typeof id!=='string'||!/^[a-zA-Z0-9_-]{1,200}$/.test(id)))return fail;\n return [{json:{detach:true,scope,ids,generation:'g'+Date.now()+'_'+$execution.id}}];\n}\nconst selected=current.filter(c=>!c.errors?.length&&Number.isFinite(Date.parse(c.created))).sort((a,b)=>Date.parse(b.created)-Date.parse(a.created)||String(b.connection_id).localeCompare(String(a.connection_id)))[0];\nif(current.length||action==='status')return [{json:{ok:true,scope,generation,connected:!!current.length,revision,needsReconnect:!!current.length&&!selected,connectionId:selected?.connection_id,created:selected?.created}}];\nreturn [{json:{create:true,payload:{allowed_integrations:['google-mail'],tags:{end_user_id:uid,organization_id:scope,application:'cognalys-mail',...(generation?{mail_generation:generation}:{})}}}}];"
       }
     },
     {
@@ -459,6 +459,329 @@
       "parameters": {
         "jsCode": "const items=$input.all();\nconst removed=items.length===$('Vérifier le rattachement').first().json.ids.length&&items.every(i=>i.json.statusCode===200&&i.json.body?.success===true);\nreturn [{json:{ok:true,connected:false,detached:true,removed}}];"
       }
+    },
+    {
+      "id": "d974839c-4ab6-4425-a3be-91675f093ad8",
+      "name": "Boîte à identifier ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1550,
+        350
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ok === true && !!$json.connectionId }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "79f0f8e4-5b77-442c-9473-f3cd385170d5",
+      "name": "Adresse du profil Gmail",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1750,
+        280
+      ],
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "url": "https://api.nango.dev/proxy/gmail/v1/users/me/profile",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Provider-Config-Key",
+              "value": "google-mail"
+            },
+            {
+              "name": "Connection-Id",
+              "value": "={{ $('Vérifier le rattachement').first().json.connectionId }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": false
+    },
+    {
+      "id": "88448320-ca2e-4483-b566-c28a67fec512",
+      "name": "Libellés de la boîte associée",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1950,
+        280
+      ],
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "url": "https://api.nango.dev/proxy/gmail/v1/users/me/labels",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Provider-Config-Key",
+              "value": "google-mail"
+            },
+            {
+              "name": "Connection-Id",
+              "value": "={{ $('Vérifier le rattachement').first().json.connectionId }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": false
+    },
+    {
+      "id": "d20b649d-cb4e-498d-8dcb-b40298682581",
+      "name": "Repérer le libellé des devis",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2150,
+        350
+      ],
+      "parameters": {
+        "jsCode": "const r=$input.first().json;\nconst valid=r.statusCode===200&&Array.isArray(r.body?.labels);\nconst found=valid?r.body.labels.find(l=>l.type==='user'&&l.name==='Cognalys - Demandes de devis'):null;\nreturn [{json:{create:valid&&!found,id:found?.id||''}}];"
+      }
+    },
+    {
+      "id": "673070c8-84d3-4078-a942-25915515b2b2",
+      "name": "Libellé à initialiser ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2350,
+        350
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.create === true }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "e290a54d-8210-4292-af14-b26940a761a2",
+      "name": "Initialiser le libellé des devis",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2550,
+        280
+      ],
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "url": "https://api.nango.dev/proxy/gmail/v1/users/me/labels",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Provider-Config-Key",
+              "value": "google-mail"
+            },
+            {
+              "name": "Connection-Id",
+              "value": "={{ $('Vérifier le rattachement').first().json.connectionId }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"name\": \"Cognalys - Demandes de devis\", \"labelListVisibility\": \"labelShow\", \"messageListVisibility\": \"show\"}"
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": false
+    },
+    {
+      "id": "140165b5-fe15-4712-b514-c24e710263c0",
+      "name": "Préparer le profil entreprise",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2750,
+        350
+      ],
+      "parameters": {
+        "jsCode": "const x=$('Vérifier le rattachement').first().json,r=$('Adresse du profil Gmail').first().json,label=$input.first().json;\nconst labelReady=label.create===false?!!label.id:([200,201].includes(label.statusCode)&&label.body?.name==='Cognalys - Demandes de devis'&&!!label.body.id);\nconst value=String(r.body?.emailAddress||'').trim().toLowerCase();\nconst address=r.statusCode===200&&/^[^\\s@,;<>]+@[^\\s@,;<>]+\\.[^\\s@,;<>]+$/.test(value)?value:'';\nconst mailboxId=address==='cognalysintelligence@gmail.com'?'gmail-cognalys-admin':address;\nreturn [{json:{scope:x.scope,kind:'mail_profile',entity:x.generation||'initial',requestId:'',payload:JSON.stringify({generation:x.generation,mailboxId,mailboxAddress:address,created:x.created,labelReady,checkedAt:Date.now()})}}];"
+      }
+    },
+    {
+      "id": "2ffc9463-43bb-4493-baa7-19dffb7f2bcc",
+      "name": "Mémoriser le profil Gmail",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2950,
+        350
+      ],
+      "parameters": {
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "8aCc7MSHqBrdBtGH"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "scope",
+              "keyValue": "={{ $json.scope }}"
+            },
+            {
+              "keyName": "kind",
+              "keyValue": "mail_profile"
+            },
+            {
+              "keyName": "entity",
+              "keyValue": "={{ $json.entity }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "scope": "={{ $json.scope }}",
+            "kind": "={{ $json.kind }}",
+            "entity": "={{ $json.entity }}",
+            "requestId": "={{ $json.requestId }}",
+            "payload": "={{ $json.payload }}"
+          },
+          "schema": [
+            {
+              "id": "scope",
+              "displayName": "scope",
+              "type": "string",
+              "display": true,
+              "required": false
+            },
+            {
+              "id": "kind",
+              "displayName": "kind",
+              "type": "string",
+              "display": true,
+              "required": false
+            },
+            {
+              "id": "entity",
+              "displayName": "entity",
+              "type": "string",
+              "display": true,
+              "required": false
+            },
+            {
+              "id": "requestId",
+              "displayName": "requestId",
+              "type": "string",
+              "display": true,
+              "required": false
+            },
+            {
+              "id": "payload",
+              "displayName": "payload",
+              "type": "string",
+              "display": true,
+              "required": false
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "3b0e9992-f2bd-49ea-b55e-9850ab27681b",
+      "name": "Afficher la boîte associée",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3150,
+        350
+      ],
+      "parameters": {
+        "jsCode": "const x=$('Vérifier le rattachement').first().json,row=$input.first().json;\nif(row.scope!==x.scope||row.kind!=='mail_profile'||row.entity!==(x.generation||'initial'))throw Error('Profil non enregistré.');\nconst data=JSON.parse(row.payload);\nreturn [{json:{ok:true,connected:true,revision:x.revision,email:data.mailboxAddress,labelReady:data.labelReady,needsReconnect:false}}];"
+      }
     }
   ],
   "connections": {
@@ -524,7 +847,7 @@
         ],
         [
           {
-            "node": "Refus ou état",
+            "node": "Boîte à identifier ?",
             "type": "main",
             "index": 0
           }
@@ -620,6 +943,108 @@
         [
           {
             "node": "Confirmer la déconnexion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Boîte à identifier ?": {
+      "main": [
+        [
+          {
+            "node": "Adresse du profil Gmail",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Refus ou état",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Adresse du profil Gmail": {
+      "main": [
+        [
+          {
+            "node": "Libellés de la boîte associée",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Libellés de la boîte associée": {
+      "main": [
+        [
+          {
+            "node": "Repérer le libellé des devis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Repérer le libellé des devis": {
+      "main": [
+        [
+          {
+            "node": "Libellé à initialiser ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Libellé à initialiser ?": {
+      "main": [
+        [
+          {
+            "node": "Initialiser le libellé des devis",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Préparer le profil entreprise",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Initialiser le libellé des devis": {
+      "main": [
+        [
+          {
+            "node": "Préparer le profil entreprise",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Préparer le profil entreprise": {
+      "main": [
+        [
+          {
+            "node": "Mémoriser le profil Gmail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mémoriser le profil Gmail": {
+      "main": [
+        [
+          {
+            "node": "Afficher la boîte associée",
             "type": "main",
             "index": 0
           }
