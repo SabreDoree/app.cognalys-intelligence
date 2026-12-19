@@ -29,7 +29,7 @@ for(const row of rows.sort((a,b)=>Number(a.id)-Number(b.id))){if(row.kind!=='mai
  if(send){
    if(cfg?.questionMode==='off'||!['quote_request','review'].includes(bundle.category))continue;
    if(plan.delivery==='auto'){
-     if(cfg?.questionMode!=='auto'||cfg.ask!==true||bundle.category!=='quote_request'||!(bundle.confidence>=0.9))continue;
+     if(cfg?.questionMode!=='auto'||cfg.ask!==true||!((bundle.category==='quote_request'&&bundle.confidence>=0.9)||(bundle.quoteFlag===true&&plan.followUp===true)))continue;
    }else{
      const vote=decisions.get(key);
      if(vote?.action!=='approve'||vote.revision!==plan.revision)continue;
