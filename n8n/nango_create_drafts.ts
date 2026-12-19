@@ -2,16 +2,23 @@ import { workflow, node, trigger, expr } from '@n8n/workflow-sdk';
 
 const schedule=trigger({type:'n8n-nodes-base.scheduleTrigger',version:1.3,config:{name:'Vérifier les brouillons toutes les 15 minutes',parameters:{rule:{interval:[{field:'minutes',minutesInterval:15}]}}}});
 const manual=trigger({type:'n8n-nodes-base.manualTrigger',version:1,config:{name:'Créer les brouillons en attente'}});
-const ingests=node({type:'n8n-nodes-base.dataTable',version:1.1,config:{name:'Lire les demandes e-mail',parameters:{operation:'get',dataTableId:{__rl:true,mode:'id',value:'8aCc7MSHqBrdBtGH'},matchType:'allConditions',filters:{conditions:[{keyName:'kind',keyValue:'mail_ingest'}]},returnAll:true}}});
-const claims=node({type:'n8n-nodes-base.dataTable',version:1.1,config:{name:'Lire les brouillons réservés',executeOnce:true,alwaysOutputData:true,parameters:{operation:'get',dataTableId:{__rl:true,mode:'id',value:'8aCc7MSHqBrdBtGH'},matchType:'allConditions',filters:{conditions:[{keyName:'kind',keyValue:'mail_draft_claim'}]},returnAll:true}}});
+const memberships=node({type:'n8n-nodes-base.dataTable',version:1.1,config:{name:'Lire les responsables actifs',parameters:{operation:'get',dataTableId:{__rl:true,mode:'id',value:'rGN4lPFNidKYXSDq'},returnAll:true}}});
+const ingests=node({type:'n8n-nodes-base.dataTable',version:1.1,config:{name:'Lire les demandes e-mail',executeOnce:true,parameters:{operation:'get',dataTableId:{__rl:true,mode:'id',value:'8aCc7MSHqBrdBtGH'},matchType:'allConditions',filters:{conditions:[{keyName:'kind',keyValue:'mail_ingest'}]},returnAll:true}}});
+const claims=node({type:'n8n-nodes-base.dataTable',version:1.1,config:{name:'Lire les brouillons réservés',executeOnce:true,alwaysOutputData:true,parameters:{operation:'get',dataTableId:{__rl:true,mode:'id',value:'8aCc7MSHqBrdBtGH'},matchType:'anyCondition',filters:{conditions:[{keyName:'kind',keyValue:'mail_draft_claim'},{keyName:'kind',keyValue:'mail_config'}]},returnAll:true}}});
 const tasks=node({type:'n8n-nodes-base.code',version:2,config:{name:'Préparer les questions manquantes',parameters:{jsCode:`
 const rows=$('Lire les demandes e-mail').all().map(i=>i.json),claims=$input.all().map(i=>i.json);
+const active=new Set($('Lire les responsables actifs').all().map(i=>i.json).filter(m=>m.active===true&&m.role==='manager').map(m=>m.scope));
+const prefs=new Map();
+for(const r of claims.filter(r=>r.kind==='mail_config').sort((a,b)=>a.id-b.id))prefs.set(r.scope,JSON.parse(r.payload));
+const latest=new Map();
+for(const row of rows.sort((a,b)=>a.id-b.id)){if(row.payload){const b=JSON.parse(row.payload);latest.set(JSON.stringify([row.scope,b.mailboxId,b.threadId,b.from]),row.entity);}}
 const reserved=new Set(claims.filter(r=>r.kind==='mail_draft_claim').map(r=>r.scope+'|'+r.entity));
 const out=[];
 for(const row of rows.sort((a,b)=>Number(a.id)-Number(b.id))){if(row.kind!=='mail_ingest'||!row.payload||reserved.has(row.scope+'|'+row.entity))continue;
  let bundle;try{bundle=JSON.parse(row.payload);}catch{continue;}
  const plan=bundle.draftPlan;
- if(!plan||bundle.messageKey!==row.entity||!/^[a-f0-9]{64}$/.test(row.scope||'')||!/^<[^<>]+>$/.test(plan.inReplyTo||'')||typeof plan.mailboxAddress!=='string')continue;
+ const cfg=prefs.get(row.scope);
+ if(!active.has(row.scope)||cfg?.ask===false||!plan||plan.revision!==(cfg?.revision||0)||latest.get(JSON.stringify([row.scope,bundle.mailboxId,bundle.threadId,bundle.from]))!==row.entity||bundle.messageKey!==row.entity||!/^[a-f0-9]{64}$/.test(row.scope||'')||!/^<[^<>]+>$/.test(plan.inReplyTo||'')||typeof plan.mailboxAddress!=='string')continue;
  out.push({json:{scope:row.scope,messageKey:row.entity,plan}});
  if(out.length>=20)break;
 }
@@ -31,7 +38,7 @@ const claim=node({type:'n8n-nodes-base.dataTable',version:1.1,config:{name:'Rés
 const mime=node({type:'n8n-nodes-base.code',version:2,config:{name:'Composer le brouillon Gmail',parameters:{jsCode:`
 const tasks=new Map($('Confirmer identité de boîte').all().map(i=>[i.json.scope+'|'+i.json.messageKey,i.json]));
 return $input.all().map((item,i)=>{const row=item.json,t=tasks.get(row.scope+'|'+row.entity),p=t?.plan;
- if(row.kind!=='mail_draft_claim'||!p||!t.connectionId||!/^<[^<>\\r\\n]+>$/.test(p.inReplyTo)||!/^[^ @]+@[^ @]+[.][^ @]+$/.test(p.to)||/[\\r\\n]/.test(p.subject)||!p.threadId)throw Error('Plan de brouillon invalide.');
+ if(row.kind!=='mail_draft_claim'||!p||!t.connectionId||!/^<[^<>\\r\\n]+>$/.test(p.inReplyTo)||!/^[^\\s@,;<>]+@[^\\s@,;<>]+[.][^\\s@,;<>]+$/.test(p.to)||/[\\r\\n]/.test(p.subject)||!/^[a-f0-9]{8,64}$/i.test(p.threadId))throw Error('Plan de brouillon invalide.');
  const wrap=s=>(String(s).match(/.{1,76}/g)||[]).join('\\r\\n');
  const refs=String(p.references||'').replace(/[\\r\\n]/g,' ').slice(0,500);
  const headers=['To: '+p.to,'Subject: =?UTF-8?B?'+Buffer.from(p.subject,'utf8').toString('base64')+'?=','In-Reply-To: '+p.inReplyTo,'References: '+[refs,p.inReplyTo].filter(Boolean).join(' '),'MIME-Version: 1.0','Content-Type: text/plain; charset=UTF-8','Content-Transfer-Encoding: base64'];
@@ -43,5 +50,5 @@ const plans=$('Composer le brouillon Gmail').all();return $input.all().map((item
 const save=node({type:'n8n-nodes-base.dataTable',version:1.1,config:{name:'Archiver le brouillon Gmail',parameters:{operation:'upsert',dataTableId:{__rl:true,mode:'id',value:'8aCc7MSHqBrdBtGH'},matchType:'allConditions',filters:{conditions:[{keyName:'scope',keyValue:expr("{{ $json.scope }}")},{keyName:'kind',keyValue:'mail_draft_result'},{keyName:'entity',keyValue:expr("{{ $json.entity }}")}]},columns:{mappingMode:'defineBelow',value:{scope:expr("{{ $json.scope }}"),kind:expr("{{ $json.kind }}"),entity:expr("{{ $json.entity }}"),requestId:expr("{{ $json.requestId }}"),payload:expr("{{ $json.payload }}")},schema:[{id:'scope',displayName:'scope',type:'string',display:true,required:false},{id:'kind',displayName:'kind',type:'string',display:true,required:false},{id:'entity',displayName:'entity',type:'string',display:true,required:false},{id:'requestId',displayName:'requestId',type:'string',display:true,required:false},{id:'payload',displayName:'payload',type:'string',display:true,required:false}]},options:{}}}});
 
 export default workflow('cognalys-nango-drafts','COGNALYS V2 - Gmail Nango - Questions en brouillon')
- .add(schedule).to(ingests).to(claims).to(tasks).to(connections).to(match).to(profile).to(verify).to(claim).to(mime).to(create).to(result).to(save)
- .add(manual).to(ingests);
+ .add(schedule).to(memberships).to(ingests).to(claims).to(tasks).to(connections).to(match).to(profile).to(verify).to(claim).to(mime).to(create).to(result).to(save)
+ .add(manual).to(memberships);
