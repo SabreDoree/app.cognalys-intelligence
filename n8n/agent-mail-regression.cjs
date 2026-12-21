@@ -82,6 +82,17 @@ check(JSON.parse(guard([],{},503).payload).status==='unverified','Gmail indispon
 const result=(statusCode,body,p={})=>JSON.parse(saveResult(get({'Refus confirmé ?':[{...requestPlan,...p}]}),input([{statusCode,body}]))[0].json.payload);
 check(result(200,{id:'d1',message:{id:'d2'}}).messageId==='d2','version du brouillon');
 check(result(403,{}, {send:true}).status==='unknown'&&result(200,{id:'ok'},{send:true}).status==='sent','confirmation Gmail requise');
+const omitted={lines:[],questions:[]};
+const fallbackPlan=prepare({},omitted);
+check(fallbackPlan.intake.lines[0]?.catalogId==='p1'&&fallbackPlan.draftPlan.body.includes('surface concernée'),'prestation textuelle sans sortie IA');
+check(prepare({text:'Un devis pour le nettoyage de mes bureaux de 200 m².'},omitted).intake.lines[0]?.quantity===200,'mesure explicite avec omission IA');
+check(!prepare({text:'Pas de nettoyage de mes bureaux.'},omitted).intake.lines.length,'négation');
+check(!prepare({catalog:[product,{...product,id:'p2'}]},omitted).intake.lines.length,'plusieurs correspondances');
+check(!prepare({text:'Nettoyage à définir.'},omitted).intake.lines.length,'désignation incomplète');
+const revised=prepare({text:'Finalement ce sera 300 m².',priorRequest:old},{category:'review',lines:[{catalogId:'p1',unit:'m²',evidence:'300 m²',quantity:300}]});
+check(revised.intake.lines[0].quantity===300&&!revised.fields.includes('vos prestations souhaitées'),'correction sans répéter la prestation');
+const legacyQuestions=prepare({},{questions:undefined,ask:[{field:'quantity',text:'Pourriez-vous indiquer la superficie ?'}]});
+check(legacyQuestions.draftPlan.body.includes('indiquer la superficie'),'ancien champ ask');
 const rows=[cfg,link,row('mail_cursor','cursor',{checkedAt:1,mailboxId:mailboxAddress,created:'2026-01-01',mailboxAddress,generation})];
 const req={actor:{role:'manager'},requestId:token,source:'app',scope,params:{expectedScope:scope},command:'mail.report'};
 const report=(b,extras=[])=>service(req,[...rows,row('mail_ingest',key,b),...extras],token).result.report[0];
