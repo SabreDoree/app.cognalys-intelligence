@@ -128,10 +128,10 @@ const kinds=same?{...saved.pendingKinds}:{};
 for(const i of processed){
  const {gmailId,quoteFlag,labelKind}=i.json;
  const kind=labelKind||(quoteFlag?'quote':'');
- if(!['quote','info','check'].includes(kind)||!/^[a-f0-9]{8,64}$/i.test(gmailId)||done.has(gmailId))continue;
+ if(!['quote','info','check','advertising','spam','other'].includes(kind)||!/^[a-f0-9]{8,64}$/i.test(gmailId)||done.has(gmailId))continue;
  pending.add(gmailId);kinds[gmailId]=kind;
 }
-return [{json:{scope:x.scope,kind:'mail_cursor',entity:x.connectionId,requestId:'',payload:JSON.stringify({through:partial?(same?saved.through:0):x.until,partial,attemptAt:Date.now(),created:x.created,generation:x.generation||'',mailboxId:x.mailboxId,checkedAt:partial?(same?saved.checkedAt:0):Date.now(),labelVersion:2,pendingKinds:kinds,labelReady:same&&saved.labelVersion===2&&saved.labelReady===true,mailboxAddress:x.mailboxAddress,pending:[...pending],labelled:[...done].slice(-300)})}}];`}}});
+return [{json:{scope:x.scope,kind:'mail_cursor',entity:x.connectionId,requestId:'',payload:JSON.stringify({through:partial?(same?saved.through:0):x.until,partial,attemptAt:Date.now(),created:x.created,generation:x.generation||'',mailboxId:x.mailboxId,checkedAt:partial?(same?saved.checkedAt:0):Date.now(),labelVersion:3,pendingKinds:kinds,labelReady:same&&saved.labelVersion===3&&saved.labelReady===true,mailboxAddress:x.mailboxAddress,pending:[...pending],labelled:[...done].slice(-300)})}}];`}}});
 const save = node({type:'n8n-nodes-base.dataTable',version:1,
   config:{name:'Enregistrer le curseur',parameters:{operation:'upsert',dataTableId:{__rl:true,mode:'id',value:'8aCc7MSHqBrdBtGH'},matchType:'allConditions',filters:{conditions:[
     {keyName:'scope',keyValue:expr("{{ $json.scope }}")},{keyName:'kind',keyValue:'mail_cursor'},{keyName:'entity',keyValue:expr("{{ $json.entity }}")}
@@ -143,7 +143,7 @@ const hasLabels = ifElse({version:2.2,config:{name:"Demandes à marquer ?",param
 const listLabels = node({type:"n8n-nodes-base.httpRequest",version:4.2,config:{name:"Lire les libellés Gmail",onError:'continueRegularOutput',retryOnFail:false,parameters:{authentication:"genericCredentialType",genericAuthType:"httpHeaderAuth",url:"https://api.nango.dev/proxy/gmail/v1/users/me/labels",sendHeaders:true,headerParameters:{parameters:[{name:"Provider-Config-Key",value:"google-mail"},{name:"Connection-Id",value:expr("{{ $('Préparer la période').first().json.connectionId }}")}]},options:{timeout:15000,redirect:{redirect:{followRedirects:false}},response:{response:{fullResponse:true,neverError:true,responseFormat:"json"}}}}}});
 const locate = node({type:"n8n-nodes-base.code",version:2,config:{name:"Identifier le libellé",parameters:{jsCode:`const r=$input.first().json;
 const valid=r.statusCode===200&&Array.isArray(r.body?.labels);
-const labels={quote:'Cognalys - Demandes de devis',info:'Cognalys - Informations',check:'Cognalys - À vérifier'};
+const labels={quote:'Cognalys - Demandes de devis',info:'Cognalys - Informations',check:'Cognalys - À vérifier',advertising:'Cognalys - Publicités',spam:'Cognalys - Indésirables',other:'Cognalys - Autres'};
 const missing=Object.entries(labels).filter(([,name])=>valid&&!r.body.labels.some(l=>l.type==='user'&&l.name===name));
 return missing.length?missing.map(([,name])=>({json:{create:true,name,labels}})):[{json:{create:false,labels}}];`}}});
 const needsCreate = ifElse({version:2.2,config:{name:"Créer le libellé ?",parameters:{conditions:{options:{caseSensitive:true,typeValidation:"strict",version:2},conditions:[{leftValue:expr("{{ $json.create === true }}"),operator:{type:"boolean",operation:"true",singleValue:true}}],combinator:"and"},options:{}}}});
