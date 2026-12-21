@@ -1,6 +1,6 @@
 import { workflow, node, trigger, expr } from '@n8n/workflow-sdk';
 
-const schedule=trigger({type:'n8n-nodes-base.scheduleTrigger',version:1.3,config:{name:'Toutes les 15 minutes',parameters:{rule:{interval:[{field:'minutes',minutesInterval:15}]}}}});
+const schedule=trigger({type:'n8n-nodes-base.scheduleTrigger',version:1.3,config:{name:'Chaque minute',parameters:{rule:{interval:[{field:'minutes',minutesInterval:1}]}}}});
 const manual=trigger({type:'n8n-nodes-base.manualTrigger',version:1,config:{name:'Démarrer une collecte contrôlée'}});
 const memberships=node({type:'n8n-nodes-base.dataTable',version:1.1,config:{name:'Lire les responsables actifs',parameters:{operation:'get',dataTableId:{__rl:true,mode:'id',value:'rGN4lPFNidKYXSDq'},returnAll:true}}});
 const bindings=node({type:'n8n-nodes-base.dataTable',version:1.1,config:{name:'Lire les associations Gmail',executeOnce:true,alwaysOutputData:true,parameters:{"resource":"row","operation":"get","dataTableId":{"__rl":true,"mode":"id","value":"8aCc7MSHqBrdBtGH"},"matchType":"allConditions","filters":{"conditions":[{"keyName":"kind","keyValue":"mail_link"}]},"returnAll":true}}});

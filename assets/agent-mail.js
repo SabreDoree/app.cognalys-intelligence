@@ -73,7 +73,7 @@ const AgentMail = (() => {
         disconnect.hidden=!result.revision;
         if(popup&&!popup.closed)popup.close();
         connect.hidden = true;
-        message.textContent = result.needsReconnect?'Connexion Gmail à renouveler. Déconnectez la boîte pour la remplacer.':'Boîte Gmail associée à votre entreprise. Relève automatique toutes les 15 minutes.';
+        message.textContent = result.needsReconnect?'Connexion Gmail à renouveler. Déconnectez la boîte pour la remplacer.':'Boîte Gmail associée à votre entreprise. Relève automatique chaque minute.';
         const changed=!!waitingFor||address.textContent!==(result.email||'');
         address.textContent=result.email||'';
         if(result.email)message.textContent=result.labelReady?'Boîte associée. Le libellé Devis est prêt. Les autres seront vérifiés à la prochaine relève.':'Boîte associée. Les libellés seront vérifiés à la prochaine relève.';
@@ -159,7 +159,7 @@ const AgentMail = (() => {
     const owner=identity();
     if(!owner)return '<h1>Agent Mail</h1>'+controls();
     queueMicrotask(()=>loadReport(document.querySelector('[data-am-report]'),s,owner,revise));
-    return '<div class="am-page"><h1>Agent Mail</h1><p class="lead">Devis et renseignements commerciaux · Relève toutes les 15 minutes</p><details class="am-box" data-am-connection><summary>Connexion Gmail <span class="reference" data-am-address></span></summary>'+controls()+'</details><div data-am-report>Chargement du rapport…</div></div>';
+    return '<div class="am-page"><h1>Agent Mail</h1><p class="lead">Devis et renseignements commerciaux · Relève chaque minute</p><details class="am-box" data-am-connection><summary>Connexion Gmail <span class="reference" data-am-address></span></summary>'+controls()+'</details><div data-am-report>Chargement du rapport…</div></div>';
   }
   async function loadReport(root,s,owner,revise){
     if(!root)return;

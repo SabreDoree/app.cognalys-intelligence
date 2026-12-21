@@ -34,12 +34,15 @@ const scan = node({type:'n8n-nodes-base.code',version:2,
   config:{name:'Préparer la période',parameters:{jsCode:`
 const x=$('Vérifier le profil').first().json, rows=$input.all().map(i=>i.json).filter(r=>r.kind==='mail_cursor'&&r.scope===x.scope&&r.entity===x.connectionId);
 if(rows.length>1) throw Error('Curseur ambigu.');
-let previous=0;
-if(rows.length){try{previous=Number(JSON.parse(rows[0].payload).through)||0;}catch{throw Error('Curseur invalide.');}}
-const created=Math.floor(Date.parse(x.created)/1000), now=Math.floor(Date.now()/1000), until=now-60;
+let saved={};
+if(rows.length){try{saved=JSON.parse(rows[0].payload);}catch{throw Error('Curseur invalide.');}}
+const same=saved.mailboxAddress===x.mailboxAddress&&(saved.generation||'')===(x.generation||'');
+const previous=same?Number(saved.through)||0:0;
+const processedIds=same?[...(saved.labelled||[]),...(saved.pending||[])]:[];
+const created=Math.floor(Date.parse(x.created)/1000), now=Math.floor(Date.now()/1000), until=now;
 if(!Number.isSafeInteger(created)||created<=0||previous<0||previous>now+60) throw Error('Horodatage invalide.');
 const since=Math.max(created-120,(previous||created)-120);
-return [{json:{...x,since,until,query:'after:'+since+' before:'+until+' -in:sent -in:drafts -in:spam -in:trash'}}];`}}});
+return [{json:{...x,since,until,processedIds,query:'after:'+since+' before:'+until+' -in:sent -in:drafts -in:spam -in:trash'}}];`}}});
 const list = node({type:'n8n-nodes-base.httpRequest',version:4.2,
   config:{name:'Lister les nouveaux messages',onError:'continueRegularOutput',parameters:{
     authentication:'genericCredentialType',genericAuthType:'httpHeaderAuth',
@@ -51,7 +54,7 @@ const list = node({type:'n8n-nodes-base.httpRequest',version:4.2,
   }}});
 const ids = node({type:'n8n-nodes-base.code',version:2,
   config:{name:'Préparer les identifiants',parameters:{jsCode:`
-const x=$('Préparer la période').first().json,seen=new Set(),out=[];
+const x=$('Préparer la période').first().json,seen=new Set(x.processedIds||[]),out=[];
 const pages=$input.all();
 for(const item of pages){const r=item.json;if(r.statusCode!==200 || !r.body || (r.body.messages!==undefined&&!Array.isArray(r.body.messages))) throw Error('Liste Gmail indisponible.');
  for(const m of r.body.messages||[]){if(typeof m.id!=='string'||!/^[a-f0-9]{8,64}$/i.test(m.id)) throw Error('ID Gmail invalide.');if(!/^[a-f0-9]{8,64}$/i.test(m.threadId||''))throw Error('Fil Gmail invalide.');if(!seen.has(m.id)){seen.add(m.id);out.push({json:{gmailId:m.id,threadId:m.threadId,connectionId:x.connectionId}});}}
