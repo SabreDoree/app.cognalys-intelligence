@@ -152,10 +152,23 @@ check(deniedThread&&target.threadId===threadId&&target.connectionId==='cursor','
 const fromPoll=name=>execute(fromSdk('nango_poll_mailbox.ts',name));
 const listed={statusCode:200,body:{labels:[{name:'Cognalys - Demandes de devis',id:'Q',type:'user'}]}};
 const createLabels=fromPoll('locate')(get({}),input([listed])).map(r=>r.json);
-const ids=['a','b','c'].map(x=>x.repeat(16)), kinds=['quote','info','check'];
+const ids=['a','b','c','d','e','f'].map(x=>x.repeat(16)), kinds=['quote','info','check','advertising','spam','other'];
+const confirmMail=execute(fromCommon('Confirmer le traitement'));
+for(const category of ['advertising','spam','other']){
+ const b=prepare(context,{category,confidence:.99,summary:'Hors devis'});
+ check(!b.draftPlan&&!b.labelKind&&!b.quoteFlag,'tri hors rapport '+category);
+ const stored=row('mail_ingest',key,b);
+ const dup=buildContext(get({'Identifier le message':[request]}),input([cfg,link,stored]))[0].json;
+ for(const ctx of [context,dup]){
+  const result=confirmMail(get({'Préparer le contexte':[ctx],'Préparer le brouillon':[stored]}),input([]))[0].json;
+  check(result.labelKind===category&&!result.quoteFlag,'tri Gmail '+category);
+ }
+}
+const isolated=buildContext(get({'Identifier le message':[request]}),input([link,row('mail_config','company',{...policy,memory:'accès vitres'}),row('mail_config','company',{...policy,memory:'autre société'},9,other)]))[0].json;
+check(JSON.parse(isolated.prompt).memory==='accès vitres'&&!isolated.prompt.includes('autre société'),'mémoire isolée');
 const cursor=fromPoll('finish')(get({'Préparer la période':[{...mail,connectionId:'test'}],'Préparer les identifiants':ids}),input(ids.map((gmailId,i)=>({ok:true,gmailId,labelKind:kinds[i]}))))[0].json;
 const jobs=fromPoll('labelBatch')(get({'Lire les libellés Gmail':[listed],'Identifier le libellé':createLabels,'Avancer après traitement complet':[cursor]}),input(createLabels.map(({name},i)=>({statusCode:200,body:{name,id:'L'+i}})))).map(i=>i.json);
-check(createLabels.length===2&&jobs.length===3&&jobs.every((job,i)=>job.body.ids[0]===ids[i]&&job.body.addLabelIds[0]===['Q','L0','L1'][i]),'trois libellés sans recréer celui des devis');
-const retained=fromPoll('confirmLabel')(get({'Avancer après traitement complet':[cursor],'Préparer le marquage Gmail':jobs}),input([204,503,204].map(statusCode=>({statusCode}))))[0].json;
+check(createLabels.length===5&&jobs.length===6&&jobs.every((job,i)=>job.body.ids[0]===ids[i]&&job.body.addLabelIds[0]===['Q','L0','L1','L2','L3','L4'][i]),'six libellés sans recréer celui des devis');
+const retained=fromPoll('confirmLabel')(get({'Avancer après traitement complet':[cursor],'Préparer le marquage Gmail':jobs}),input([204,503,204,204,204,204].map(statusCode=>({statusCode}))))[0].json;
 check(JSON.parse(retained.payload).pending.join('')===ids[1],'seul le marquage en échec reste en attente');
 console.log(passed+' contrôles réussis');
