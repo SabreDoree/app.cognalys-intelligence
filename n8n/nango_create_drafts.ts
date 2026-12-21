@@ -4,12 +4,17 @@ const schedule=trigger({type:'n8n-nodes-base.scheduleTrigger',version:1.3,config
 const manual=trigger({type:'n8n-nodes-base.manualTrigger',version:1,config:{name:'Créer les brouillons en attente'}});
 const memberships=node({type:'n8n-nodes-base.dataTable',version:1.1,config:{name:'Lire les responsables actifs',parameters:{operation:'get',dataTableId:{__rl:true,mode:'id',value:'rGN4lPFNidKYXSDq'},returnAll:true}}});
 const ingests=node({type:'n8n-nodes-base.dataTable',version:1.1,config:{name:'Lire les demandes e-mail',executeOnce:true,parameters:{operation:'get',dataTableId:{__rl:true,mode:'id',value:'8aCc7MSHqBrdBtGH'},matchType:'allConditions',filters:{conditions:[{keyName:'kind',keyValue:'mail_ingest'}]},returnAll:true}}});
-const claims=node({type:'n8n-nodes-base.dataTable',version:1.1,config:{name:'Lire les brouillons réservés',executeOnce:true,alwaysOutputData:true,parameters:{operation:'get',dataTableId:{__rl:true,mode:'id',value:'8aCc7MSHqBrdBtGH'},matchType:'anyCondition',filters:{conditions:[{keyName:'kind',keyValue:'mail_draft_claim'},{keyName:'kind',keyValue:'mail_config'},{keyName:'kind',keyValue:'mail_question_decision'},{keyName:'kind',keyValue:'mail_link'},{keyName:'kind',keyValue:'mail_draft_result'}]},returnAll:true}}});
+const claims=node({type:'n8n-nodes-base.dataTable',version:1.1,config:{name:'Lire les brouillons réservés',executeOnce:true,alwaysOutputData:true,parameters:{operation:'get',dataTableId:{__rl:true,mode:'id',value:'8aCc7MSHqBrdBtGH'},matchType:'anyCondition',filters:{conditions:[{keyName:'kind',keyValue:'mail_draft_claim'},{keyName:'kind',keyValue:'mail_config'},{keyName:'kind',keyValue:'mail_question_decision'},{keyName:'kind',keyValue:'mail_link'},{keyName:'kind',keyValue:'mail_draft_result'},{keyName:'kind',keyValue:'mail_tracking'}]},returnAll:true}}});
 const tasks=node({type:'n8n-nodes-base.code',version:2,config:{name:'Préparer les questions manquantes',parameters:{jsCode:`
 const rows=$('Lire les demandes e-mail').all().map(i=>i.json),claims=$input.all().map(i=>i.json);
 const active=new Set($('Lire les responsables actifs').all().map(i=>i.json).filter(m=>m.active===true&&(m.role||'manager')==='manager'&&/^[A-Za-z0-9_-]{10,128}$/.test(m.uid||'')).map(m=>m.scope));
 const links=new Map();
 for(const row of claims.filter(r=>r.kind==='mail_link'&&r.entity==='company').sort((a,b)=>a.id-b.id))links.set(row.scope,JSON.parse(row.payload).generation);
+const controls=new Map();
+for(const row of claims.filter(r=>r.kind==='mail_tracking').sort((a,b)=>a.id-b.id)){
+ const data=JSON.parse(row.payload);
+ controls.set(row.scope+'|'+data.trackId,{id:row.id,state:data.state});
+}
 const prefs=new Map();
 for(const r of claims.filter(r=>r.kind==='mail_config').sort((a,b)=>a.id-b.id))prefs.set(r.scope,JSON.parse(r.payload));
 const latest=new Map();
@@ -26,29 +31,36 @@ for(const row of rows.sort((a,b)=>Number(a.id)-Number(b.id))){if(row.kind!=='mai
  let bundle;try{bundle=JSON.parse(row.payload);}catch{continue;}
  const plan=bundle.draftPlan;
  const cfg=prefs.get(row.scope);
+ const info=plan?.type==='information';
+ const trackId=JSON.stringify([bundle.generation||'',bundle.mailboxId,bundle.threadId]);
+ const control=controls.get(row.scope+'|'+trackId);
+ if(control?.state==='paused'||(control?.id||0)!==(bundle.trackVersion||0))continue;
+ if(info&&(bundle.category!=='information'||bundle.labelKind!=='info'||cfg?.informationMode==='off'))continue;
  // Ne pas reprendre les anciennes réponses sans référence Gmail vérifiable.
  if(!plan||!plan.gmailId||!/^[a-f0-9]{8,64}$/i.test(plan.gmailId)||plan.gmailId!==bundle.gmailId)continue;
- if((bundle.generation||'')!==(links.get(row.scope)||'')||!active.has(row.scope)||!plan||(plan.type==='reply'?cfg?.reply!==true:cfg?.ask===false)||plan.revision!==(cfg?.revision||0)||latest.get(JSON.stringify([row.scope,bundle.mailboxId,bundle.threadId,bundle.from]))!==row.entity||bundle.messageKey!==row.entity||!/^[a-f0-9]{64}$/.test(row.scope||'')||!/^<[^<>]+>$/.test(plan.inReplyTo||'')||typeof plan.mailboxAddress!=='string')continue;
+ if((bundle.generation||'')!==(links.get(row.scope)||'')||!active.has(row.scope)||!plan||(plan.type==='reply'?cfg?.reply!==true:!info&&cfg?.ask===false)||plan.revision!==(cfg?.revision||0)||latest.get(JSON.stringify([row.scope,bundle.mailboxId,bundle.threadId,bundle.from]))!==row.entity||bundle.messageKey!==row.entity||!/^[a-f0-9]{64}$/.test(row.scope||'')||!/^<[^<>]+>$/.test(plan.inReplyTo||'')||typeof plan.mailboxAddress!=='string')continue;
  const key=row.scope+'|'+row.entity;
  if(plan.to!==bundle.from||plan.inReplyTo!==bundle.messageId||plan.threadId!==bundle.threadId||!plan.body||!/^[-a-zA-Z0-9._%+]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$/.test(plan.to)||/[\\r\\n]/.test(plan.subject)||!/^<[^<>\\r\\n]+>$/.test(plan.inReplyTo)||!/^[a-f0-9]{8,64}$/i.test(plan.threadId)||plan.to===plan.mailboxAddress)continue;
- const review=plan.type==='question'&&plan.delivery==='review';
+ const review=(info||plan.type==='question')&&plan.delivery==='review';
  const vote=decisions.get(key),draft=results.get(key);
  const decision=review&&vote?.revision===plan.revision&&['approve','ignore'].includes(vote?.action)&&draft?.status==='created'&&/^[a-zA-Z0-9_-]+$/.test(draft.draftId||'');
  const entity=row.entity+(decision?':decision':'');
  if(reserved.has(row.scope+'|'+entity)||results.has(row.scope+'|'+entity))continue;
  const discard=decision&&vote.action==='ignore';
- const send=plan.type==='question'&&(plan.delivery==='auto'||(decision&&vote.action==='approve'));
+ const send=(info||plan.type==='question')&&(plan.delivery==='auto'||(decision&&vote.action==='approve'));
  if(send){
-   if(cfg?.questionMode==='off'||!['quote_request','review'].includes(bundle.category))continue;
+   if(!info&&(cfg?.questionMode==='off'||!['quote_request','review'].includes(bundle.category)))continue;
    if(plan.delivery==='auto'){
-     if(cfg?.questionMode!=='auto'||cfg.ask!==true||!((bundle.category==='quote_request'&&bundle.confidence>=0.9)||(bundle.quoteFlag===true&&plan.followUp===true)))continue;
+     if(info){if(cfg?.informationMode!=='auto'||!(bundle.confidence>=0.9))continue;}
+     else if((plan.mixed&&cfg?.informationMode!=='auto')||cfg?.questionMode!=='auto'||cfg.ask!==true||!((bundle.category==='quote_request'&&bundle.confidence>=0.9)||(bundle.quoteFlag===true&&plan.followUp===true)))continue;
    }else{
      const vote=decisions.get(key);
      if(vote?.action!=='approve'||vote.revision!==plan.revision)continue;
    }
  }
+ if(send&&decision&&typeof vote.edited==='string'&&vote.edited.trim()&&vote.edited.length<=5000)plan.body=vote.edited.trim();
  reserved.add(row.scope+"|"+entity);
- out.push({json:{scope:row.scope,messageKey:entity,draftId:decision?draft.draftId:'',draftMessageId:decision?draft.messageId:'',discard:!!discard,generation:bundle.generation||'',plan,send}});
+ out.push({json:{scope:row.scope,messageKey:entity,trackId,trackVersion:bundle.trackVersion||0,draftId:decision?draft.draftId:'',draftMessageId:decision?draft.messageId:'',discard:!!discard,generation:bundle.generation||'',plan,send}});
  if(out.length>=20)break;
 }
 return out;`}}});
@@ -66,10 +78,15 @@ const profile=node({type:'n8n-nodes-base.httpRequest',version:4.2,config:{name:'
 const verify=node({type:'n8n-nodes-base.code',version:2,config:{name:'Confirmer identité de boîte',parameters:{jsCode:`
 const tasks=$('Rattacher la boîte au brouillon').all();return $input.all().flatMap((item,i)=>{const r=item.json,t=tasks[i]?.json;if(!t||r.statusCode!==200||String(r.body?.emailAddress||'').trim().toLowerCase()!==t.plan.mailboxAddress.toLowerCase())return [];return {json:t,pairedItem:{item:i}};});`}}});
 const claim=node({type:'n8n-nodes-base.dataTable',version:1.1,config:{name:'Réserver le brouillon',parameters:{operation:'insert',dataTableId:{__rl:true,mode:'id',value:'8aCc7MSHqBrdBtGH'},matchType:'allConditions',filters:{conditions:[{keyName:'scope',keyValue:expr("{{ $json.scope }}")},{keyName:'kind',keyValue:'mail_draft_claim'},{keyName:'entity',keyValue:expr("{{ $json.messageKey }}")}]},columns:{mappingMode:'defineBelow',value:{scope:expr("{{ $json.scope }}"),kind:'mail_draft_claim',entity:expr("{{ $json.messageKey }}"),requestId:'',payload:expr("{{ JSON.stringify({status:'pending',createdAt:new Date().toISOString()}) }}")},schema:[{id:'scope',displayName:'scope',type:'string',display:true,required:false},{id:'kind',displayName:'kind',type:'string',display:true,required:false},{id:'entity',displayName:'entity',type:'string',display:true,required:false},{id:'requestId',displayName:'requestId',type:'string',display:true,required:false},{id:'payload',displayName:'payload',type:'string',display:true,required:false}]},options:{}}}});
-const fresh=node({type:'n8n-nodes-base.dataTable',version:1.1,config:{name:'Vérifier la réservation et les droits',executeOnce:true,parameters:{operation:'get',dataTableId:{__rl:true,mode:'id',value:'8aCc7MSHqBrdBtGH'},matchType:'anyCondition',filters:{conditions:[{keyName:'kind',keyValue:'mail_draft_claim'},{keyName:'kind',keyValue:'mail_config'},{keyName:'kind',keyValue:'mail_question_decision'},{keyName:'kind',keyValue:'mail_link'}]},returnAll:true}}});
+const fresh=node({type:'n8n-nodes-base.dataTable',version:1.1,config:{name:'Vérifier la réservation et les droits',executeOnce:true,parameters:{operation:'get',dataTableId:{__rl:true,mode:'id',value:'8aCc7MSHqBrdBtGH'},matchType:'anyCondition',filters:{conditions:[{keyName:'kind',keyValue:'mail_draft_claim'},{keyName:'kind',keyValue:'mail_config'},{keyName:'kind',keyValue:'mail_question_decision'},{keyName:'kind',keyValue:'mail_link'},{keyName:'kind',keyValue:'mail_tracking'}]},returnAll:true}}});
 const mime=node({type:'n8n-nodes-base.code',version:2,config:{name:'Composer le brouillon Gmail',parameters:{jsCode:`
 const tasks=new Map($('Confirmer identité de boîte').all().map(i=>[i.json.scope+'|'+i.json.messageKey,i.json]));
 const fresh=$input.all().map(i=>i.json).sort((a,b)=>a.id-b.id);
+const controls=new Map();
+for(const row of fresh.filter(r=>r.kind==='mail_tracking').sort((a,b)=>a.id-b.id)){
+ const data=JSON.parse(row.payload);
+ controls.set(row.scope+'|'+data.trackId,{id:row.id,state:data.state});
+}
 const links=new Map();
 for(const row of fresh.filter(r=>r.kind==='mail_link'&&r.entity==='company').sort((a,b)=>a.id-b.id))links.set(row.scope,JSON.parse(row.payload).generation);
 const mine=$('Réserver le brouillon').all();
@@ -82,6 +99,10 @@ for(const r of fresh){
 return mine.filter(item=>{
  const r=item.json,k=r.scope+'|'+r.entity,t=tasks.get(k),cfg=settings.get(r.scope);
  if(!t||(t.generation||'')!==(links.get(r.scope)||'')||!r.id||winners.get(k)!==r.id||(cfg?.revision||0)!==t.plan.revision)return false;
+ const c=controls.get(r.scope+'|'+t.trackId);
+ if(c?.state==='paused'||(c?.id||0)!==(t.trackVersion||0))return false;
+ if(t.plan.type==='information')return cfg?.informationMode!=='off'&&(!t.send||t.plan.delivery==='review'||cfg?.informationMode==='auto');
+ if(t.plan.mixed&&t.send&&t.plan.delivery==='auto'&&cfg?.informationMode!=='auto')return false;
  return !t.send||(t.plan.type==='question'&&cfg?.ask!==false&&(t.plan.delivery==='review'||(cfg?.questionMode==='auto'&&cfg.ask===true)));
 }).map((item,i)=>{const row=item.json,t=tasks.get(row.scope+'|'+row.entity),p=t?.plan;
  if(row.kind!=='mail_draft_claim'||!p||!t.connectionId||!/^<[^<>\\r\\n]+>$/.test(p.inReplyTo)||!/^[^\\s@,;<>]+@[^\\s@,;<>]+[.][^\\s@,;<>]+$/.test(p.to)||/[\\r\\n]/.test(p.subject)||!/^[a-f0-9]{8,64}$/i.test(p.threadId))throw Error('Plan de brouillon invalide.');

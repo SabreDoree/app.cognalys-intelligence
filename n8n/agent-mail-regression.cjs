@@ -129,4 +129,33 @@ return $input.all().map(({json:r},i)=>{
  return {json:{scope:t.scope,kind:'mail_draft_result',entity:t.messageKey,requestId:'',payload:JSON.stringify({status,httpStatus:r.statusCode||null,createdAt:new Date().toISOString()})},pairedItem:{item:i}};
 });})(get({'Refus confirmé ?':[discardMime]}),input([{statusCode:204}]));
 check(discardMime.discard===true&&!discardMime.send&&JSON.parse(deleteResult[0].json.payload).status==='ignored','suppression simulée indépendante');
+// Une autorisation de devis ne constitue pas un accord pour les réponses commerciales.
+const sampleInfo={subject:'Horaires',text:'Intervenez-vous le samedi ?',timeline:[],publicAnswers:[{id:'F1',text:'Nous intervenons du lundi au samedi.'}]};
+const infoResult={category:'information',answerIds:['F1'],lines:[],questions:[]};
+const info=prepare(sampleInfo,infoResult);
+check(info.labelKind==='info'&&!info.quote&&info.draftPlan?.delivery==='review'&&info.draftPlan.body.includes('samedi'),'information sans autorisation automatique');
+const infoConfig={...policy,questionMode:'off',ask:false,informationMode:'auto'};
+const automatic=prepare({...sampleInfo,policy:infoConfig},infoResult);
+check(automatic.draftPlan?.delivery==='auto'&&task(automatic,'manager',[row('mail_config','company',infoConfig,12)])[0]?.send&&!task(automatic,'manager').length,'permission commerciale indépendante');
+check(prepare(sampleInfo,{...infoResult,answerIds:['F99']}).labelKind==='check'&&!prepare({...sampleInfo,paused:true},infoResult).draftPlan,'information inconnue et pause');
+const infoRows=[...rows,row('mail_ingest',key,info),created];
+const update=service({...req,command:'mail.track',params:{expectedScope:scope,key,version:0,state:'paused'}},infoRows,token).event;
+const pauseRow={...update,id:42};
+check(!task(info,'manager',[pauseRow]).length&&report(info,[pauseRow]).state==='paused','arrêt des actions en attente');
+const edited='Bonjour, nous sommes ouverts samedi.';
+const vote=service({...approve,params:{...approve.params,body:info.draftPlan.body,edited}},infoRows,token).event;
+check(task(info,'manager',[created,{...vote,id:44}])[0]?.plan.body===edited,'texte validé par le responsable');
+const threadRequest={...req,command:'mail.thread',params:{expectedScope:scope,key}};
+const target=service(threadRequest,infoRows,token).threadRead;
+let deniedThread=false;try{service({...threadRequest,actor:{role:'member'}},infoRows,token)}catch{deniedThread=true}
+check(deniedThread&&target.threadId===threadId&&target.connectionId==='cursor','accès responsable au fil de sa boîte');
+const fromPoll=name=>execute(fromSdk('nango_poll_mailbox.ts',name));
+const listed={statusCode:200,body:{labels:[{name:'Cognalys - Demandes de devis',id:'Q',type:'user'}]}};
+const createLabels=fromPoll('locate')(get({}),input([listed])).map(r=>r.json);
+const ids=['a','b','c'].map(x=>x.repeat(16)), kinds=['quote','info','check'];
+const cursor=fromPoll('finish')(get({'Préparer la période':[{...mail,connectionId:'test'}],'Préparer les identifiants':ids}),input(ids.map((gmailId,i)=>({ok:true,gmailId,labelKind:kinds[i]}))))[0].json;
+const jobs=fromPoll('labelBatch')(get({'Lire les libellés Gmail':[listed],'Identifier le libellé':createLabels,'Avancer après traitement complet':[cursor]}),input(createLabels.map(({name},i)=>({statusCode:200,body:{name,id:'L'+i}})))).map(i=>i.json);
+check(createLabels.length===2&&jobs.length===3&&jobs.every((job,i)=>job.body.ids[0]===ids[i]&&job.body.addLabelIds[0]===['Q','L0','L1'][i]),'trois libellés sans recréer celui des devis');
+const retained=fromPoll('confirmLabel')(get({'Avancer après traitement complet':[cursor],'Préparer le marquage Gmail':jobs}),input([204,503,204].map(statusCode=>({statusCode}))))[0].json;
+check(JSON.parse(retained.payload).pending.join('')===ids[1],'seul le marquage en échec reste en attente');
 console.log(passed+' contrôles réussis');
