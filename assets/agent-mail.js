@@ -118,7 +118,7 @@ const AgentMail = (() => {
   const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
   const labels={quote_request:'Demande de devis',advertising:'Publicité',spam:'Indésirable',review:'À vérifier',other:'Autre'};
   const statuses={draft:'Devis prêt à envoyer',accepted:'Envoi accepté',earlier:'Version précédente envoyée',unknown:'Envoi à vérifier'};
-  const questions={review:'Brouillon Gmail à approuver',automatic:'Envoi automatique en cours · confirmation Gmail attendue',approved:'Approuvé · envoi en cours',discarding:'Suppression du brouillon en cours',ignored:'Refusé · brouillon supprimé',expired:'Brouillon obsolète · aucun envoi',sent:'Envoi accepté par Gmail',planned:'Brouillon Gmail en préparation',unknown:'Résultat à vérifier dans Gmail',created:'Brouillon créé dans Gmail'};
+  const questions={legacy:'Ancienne proposition sans confirmation Gmail. Aucun rattrapage automatique.',changed:'Fil ou brouillon modifié dans Gmail. Action annulée.',unverified:'Vérification Gmail impossible. Action suspendue.',delayed:'En attente depuis plus de 35 minutes. Vérifiez Gmail avant de répondre.',review:'Brouillon Gmail à approuver',automatic:'Envoi automatique en cours · confirmation Gmail attendue',approved:'Approuvé · envoi en cours',discarding:'Suppression du brouillon en cours',ignored:'Refusé · brouillon supprimé',expired:'Brouillon obsolète · aucun envoi',sent:'Envoi accepté par Gmail',planned:'Brouillon Gmail en préparation',unknown:'Résultat à vérifier dans Gmail',created:'Brouillon créé dans Gmail'};
   const info=t=>'<details class="am-info"><summary aria-label="Explication">i</summary><p>'+escape(t)+'</p></details>';
   function link(q){
     if(q?.source!=='email')return '';
@@ -176,6 +176,8 @@ const AgentMail = (() => {
         if(sync.pendingAnalysis)health.push(sync.pendingAnalysis+' message(s) en attente d’analyse');
         if(sync.pendingLabels)health.push(sync.pendingLabels+' libellé(s) Gmail en attente');
       }
+      const alerts=report.filter(g=>['unknown','changed','unverified','delayed','legacy'].includes(g.items.at(-1)?.draft)).length;
+      if(alerts)health.push(alerts+' conversation(s) à vérifier dans Gmail');
       root.innerHTML=options(config)+(health.length?'<p role="status">'+escape(health.join(' · '))+'</p>':'')+`<div class="list-heading"><h2>Demandes de devis</h2><button class="secondary" data-am-refresh>Actualiser</button></div>
       <p>${report.length} demande(s) · ${pending} devis en attente</p>
       <div class="actions"><select aria-label="Filtrer les échanges" data-am-filter><option value="">Toutes les demandes</option><option value="reviewQuestions">Questions à approuver</option><option value="pending">Devis en attente</option></select></div>
@@ -185,6 +187,8 @@ const AgentMail = (() => {
         const groups=report.filter(g=>!filter||filter==='reviewQuestions'&&g.items.some(i=>i.draft==='review')||(filter==='pending'?g.documents.some(d=>['draft','earlier'].includes(d.status)):g.items.some(i=>i.category===filter)));
         list.innerHTML=groups.map(g=>`<details class="am-box" ${g.ids.includes(target)?'open data-am-target':''}>
         <summary>${g.items.some(i=>i.draft==='review')?'<span class="tag amber">Question à approuver</span> ':''}<span class="tag blue">${escape(labels[g.category]||'Autre')}</span> ${escape(g.subject||'Sans objet')}<small>${escape(g.from)} · ${g.items.length} message(s) ${g.documents.map(d=>' · '+statuses[d.status]).join('')}</small></summary>
+        ${g.summary?'<p><strong>Résumé du fil</strong> '+escape(g.summary)+'</p>':''}
+        ${g.missing?.length?'<p><strong>À obtenir</strong> '+escape(g.missing.join(', '))+'</p>':''}
         ${g.items.map(i=>`<section><strong>${escape(labels[i.category])} · ${escape(new Date(i.at).toLocaleString('fr-FR'))}</strong><p>${escape(i.summary||'Aucun résumé disponible.')}</p>${i.notice?'<p>'+escape(i.notice)+'</p>':''}${i.body&&i.draft!=='ignored'?'<strong>'+(i.draftType==='reply'?'Réponse · ':'Question · ')+escape(questions[i.draft])+'</strong><p>'+escape(i.body)+'</p>'+(i.draft==='review'?'<div class="actions"><button class="primary" style="background:#ffcf47;color:#241900;border-color:#dea80c" data-am-vote="approve" data-key="'+escape(i.key)+'">Approuver le message</button><button class="secondary" style="background:#b91c32;color:#fff;border-color:#b91c32" data-am-vote="ignore" data-key="'+escape(i.key)+'">Refuser et supprimer le brouillon</button><span role="status"></span></div>':''):''}</section>`).join('')}
         ${g.documents.map(d=>`<section><strong>${escape(d.numero)} · ${escape(statuses[d.status])}</strong>
         ${d.sent?'<p>Message transmis avec le devis</p><p>'+escape(d.sent)+'</p>':''}
@@ -203,7 +207,7 @@ const AgentMail = (() => {
           const g=report.find(g=>g.items.some(i=>i.key===key)),item=g?.items.find(i=>i.key===key);
           if(item?.draft!=='review')return;
           if(action==='ignore'&&!window.confirm('Supprimer ce brouillon de réponse dans Gmail ? Le message reçu sera conservé.'))return;
-          if(action==='approve'&&!window.confirm('Envoyer maintenant à '+g.from+' le texte affiché ici ? Les modifications faites dans Gmail seront remplacées.\n\n'+item.body))return;
+          if(action==='approve'&&!window.confirm('Envoyer maintenant à '+g.from+' le texte affiché ici ? Si le fil ou le brouillon a changé, Cognalys suspendra l’envoi.\n\n'+item.body))return;
           const zone=vote.parentElement;
           zone.querySelectorAll('button').forEach(b=>b.disabled=true);
           zone.querySelector('[role=status]').textContent=action==='approve'?'Envoi en cours…':'Suppression en cours…';

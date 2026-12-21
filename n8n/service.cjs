@@ -127,12 +127,14 @@ function service(req, rows, token, now=new Date().toISOString()) {
       if(!plan)return '';
       const result=related.get('mail_draft_result:'+key);
       const decisionResult=related.get('mail_draft_result:'+key+':decision');
-      if(decisionResult)return ['sent','ignored'].includes(decisionResult.status)?decisionResult.status:'unknown';
+      if(decisionResult)return ['sent','ignored','changed','unverified'].includes(decisionResult.status)?decisionResult.status:'unknown';
       if(related.has('mail_draft_claim:'+key+':decision'))return 'unknown';
       const reviewDraft=result?.status==='created'&&plan.delivery==='review'&&result.draftId;
-      if(result&&!reviewDraft)return result.status==='sent'?'sent':result.status==='created'?'created':'unknown';
+      if(result&&!reviewDraft)return ['sent','created','changed','unverified'].includes(result.status)?result.status:'unknown';
       if(!reviewDraft&&related.has('mail_draft_claim:'+key))return 'unknown';
+      if(!plan.gmailId||plan.gmailId!==b.gmailId)return 'legacy';
       if((b.generation||'')!==generation||plan.revision!==config.revision||newest.get(thread(b))!==key)return 'expired';
+      if(!result&&Date.now()-Date.parse(b.createdAt)>35*60000)return 'delayed';
       if(plan.type!=='question'||!['review','auto'].includes(plan.delivery))return 'planned';
       if(!config.ask||plan.to!==b.from||plan.threadId!==b.threadId||key!==b.messageKey)return 'expired';
       if(plan.delivery==='auto')return config.questionMode==='auto'?'automatic':'expired';
@@ -157,6 +159,8 @@ function service(req, rows, token, now=new Date().toISOString()) {
       const g=groups.get(key)||{from:b.from,subject:b.subject,items:[],ids:[],category:b.category};
       if(b.quote?.quoteId&&b.quote.dossierId===b.dossier?.dossierId&&!g.ids.includes(b.quote.quoteId))g.ids.push(b.quote.quoteId);
       if(b.category==='quote_request'||b.quoteFlag===true||b.quote?.source==='email')g.category='quote_request';
+      if(b.threadSummary)g.summary=b.threadSummary;
+      if(b.fields||b.quote)g.missing=b.quote?[]:b.fields;
       g.items.push({category:b.category,at:b.receivedAt||b.createdAt,summary:b.summary||b.reason,draftType:b.draftPlan?.type||'question',body:b.draftPlan?.body||'',key:row.entity,draft:stateOf(row,b),notice:b.notice||''});
       groups.delete(key);groups.set(key,g);
     }

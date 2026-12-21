@@ -1,4 +1,4 @@
-import { workflow, node, trigger, expr } from '@n8n/workflow-sdk';
+import { workflow, node, trigger, expr, ifElse } from '@n8n/workflow-sdk';
 
 const schedule=trigger({type:'n8n-nodes-base.scheduleTrigger',version:1.3,config:{name:'Vérifier les brouillons toutes les 15 minutes',parameters:{rule:{interval:[{field:'minutes',minutesInterval:15}]}}}});
 const manual=trigger({type:'n8n-nodes-base.manualTrigger',version:1,config:{name:'Créer les brouillons en attente'}});
@@ -7,7 +7,7 @@ const ingests=node({type:'n8n-nodes-base.dataTable',version:1.1,config:{name:'Li
 const claims=node({type:'n8n-nodes-base.dataTable',version:1.1,config:{name:'Lire les brouillons réservés',executeOnce:true,alwaysOutputData:true,parameters:{operation:'get',dataTableId:{__rl:true,mode:'id',value:'8aCc7MSHqBrdBtGH'},matchType:'anyCondition',filters:{conditions:[{keyName:'kind',keyValue:'mail_draft_claim'},{keyName:'kind',keyValue:'mail_config'},{keyName:'kind',keyValue:'mail_question_decision'},{keyName:'kind',keyValue:'mail_link'},{keyName:'kind',keyValue:'mail_draft_result'}]},returnAll:true}}});
 const tasks=node({type:'n8n-nodes-base.code',version:2,config:{name:'Préparer les questions manquantes',parameters:{jsCode:`
 const rows=$('Lire les demandes e-mail').all().map(i=>i.json),claims=$input.all().map(i=>i.json);
-const active=new Set($('Lire les responsables actifs').all().map(i=>i.json).filter(m=>m.active===true&&m.role==='manager').map(m=>m.scope));
+const active=new Set($('Lire les responsables actifs').all().map(i=>i.json).filter(m=>m.active===true&&(m.role||'manager')==='manager'&&/^[A-Za-z0-9_-]{10,128}$/.test(m.uid||'')).map(m=>m.scope));
 const links=new Map();
 for(const row of claims.filter(r=>r.kind==='mail_link'&&r.entity==='company').sort((a,b)=>a.id-b.id))links.set(row.scope,JSON.parse(row.payload).generation);
 const prefs=new Map();
@@ -26,6 +26,8 @@ for(const row of rows.sort((a,b)=>Number(a.id)-Number(b.id))){if(row.kind!=='mai
  let bundle;try{bundle=JSON.parse(row.payload);}catch{continue;}
  const plan=bundle.draftPlan;
  const cfg=prefs.get(row.scope);
+ // Ne pas reprendre les anciennes réponses sans référence Gmail vérifiable.
+ if(!plan||!plan.gmailId||!/^[a-f0-9]{8,64}$/i.test(plan.gmailId)||plan.gmailId!==bundle.gmailId)continue;
  if((bundle.generation||'')!==(links.get(row.scope)||'')||!active.has(row.scope)||!plan||(plan.type==='reply'?cfg?.reply!==true:cfg?.ask===false)||plan.revision!==(cfg?.revision||0)||latest.get(JSON.stringify([row.scope,bundle.mailboxId,bundle.threadId,bundle.from]))!==row.entity||bundle.messageKey!==row.entity||!/^[a-f0-9]{64}$/.test(row.scope||'')||!/^<[^<>]+>$/.test(plan.inReplyTo||'')||typeof plan.mailboxAddress!=='string')continue;
  const key=row.scope+'|'+row.entity;
  if(plan.to!==bundle.from||plan.inReplyTo!==bundle.messageId||plan.threadId!==bundle.threadId||!plan.body||!/^[-a-zA-Z0-9._%+]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$/.test(plan.to)||/[\\r\\n]/.test(plan.subject)||!/^<[^<>\\r\\n]+>$/.test(plan.inReplyTo)||!/^[a-f0-9]{8,64}$/i.test(plan.threadId)||plan.to===plan.mailboxAddress)continue;
@@ -46,7 +48,7 @@ for(const row of rows.sort((a,b)=>Number(a.id)-Number(b.id))){if(row.kind!=='mai
    }
  }
  reserved.add(row.scope+"|"+entity);
- out.push({json:{scope:row.scope,messageKey:entity,draftId:decision?draft.draftId:'',discard:!!discard,generation:bundle.generation||'',plan,send}});
+ out.push({json:{scope:row.scope,messageKey:entity,draftId:decision?draft.draftId:'',draftMessageId:decision?draft.messageId:'',discard:!!discard,generation:bundle.generation||'',plan,send}});
  if(out.length>=20)break;
 }
 return out;`}}});
@@ -88,21 +90,43 @@ return mine.filter(item=>{
  const headers=['To: '+p.to,'Subject: =?UTF-8?B?'+Buffer.from(p.subject,'utf8').toString('base64')+'?=','In-Reply-To: '+p.inReplyTo,'References: '+[refs,p.inReplyTo].filter(Boolean).join(' '),'MIME-Version: 1.0','Content-Type: text/plain; charset=UTF-8','Content-Transfer-Encoding: base64'];
  if(t.send)headers.push('Auto-Submitted: auto-replied','X-Auto-Response-Suppress: All');
  const raw=Buffer.from(headers.join('\\r\\n')+'\\r\\n\\r\\n'+wrap(Buffer.from(p.body,'utf8').toString('base64'))+'\\r\\n','utf8').toString('base64url');
- return {json:{scope:t.scope,messageKey:t.messageKey,connectionId:t.connectionId,send:t.send,discard:t.discard,draftId:t.draftId,gmailPayload:t.draftId?{id:t.draftId,message:{raw,threadId:p.threadId}}:t.send?{raw,threadId:p.threadId}:{message:{raw,threadId:p.threadId}}},pairedItem:{item:$input.all().findIndex(x=>x.json.id===row.id)}};});`}}});
-const create=node({type:'n8n-nodes-base.httpRequest',version:4.2,config:{name:'Créer le brouillon dans Gmail',onError:'continueRegularOutput',parameters:{"authentication":"genericCredentialType","genericAuthType":"httpHeaderAuth","method":expr("{{ $json.discard ? 'DELETE' : 'POST' }}"),"url":expr("{{ 'https://api.nango.dev/proxy/gmail/v1/users/me/'+($json.discard?'drafts/'+encodeURIComponent($json.draftId):$json.draftId?'drafts/send':$json.send?'messages/send':'drafts') }}"),"sendHeaders":true,"headerParameters":{"parameters":[{"name":"Provider-Config-Key","value":"google-mail"},{"name":"Connection-Id","value":expr("{{ $json.connectionId }}")}]},"sendBody":expr("{{ !$json.discard }}"),"specifyBody":"json","jsonBody":expr("{{ $json.gmailPayload }}"),"options":{"timeout":20000,"redirect":{"redirect":{"followRedirects":false}},"response":{"response":{"fullResponse":true,"neverError":true,"responseFormat":"text"}}}}}});
-const result=node({type:'n8n-nodes-base.code',version:2,config:{name:'Confirmer le brouillon créé',parameters:{jsCode:`const plans=$('Composer le brouillon Gmail').all();
+ return {json:{scope:t.scope,messageKey:t.messageKey,connectionId:t.connectionId,gmailId:p.gmailId,threadId:p.threadId,draftMessageId:t.draftMessageId,send:t.send,discard:t.discard,draftId:t.draftId,gmailPayload:t.draftId?{id:t.draftId,message:{raw,threadId:p.threadId}}:t.send?{raw,threadId:p.threadId}:{message:{raw,threadId:p.threadId}}},pairedItem:{item:$input.all().findIndex(x=>x.json.id===row.id)}};});`}}});
+const beforeAction=node({type:"n8n-nodes-base.httpRequest",version:4.2,config:{name:"Vérifier le fil avant action",onError:"continueRegularOutput",parameters:{"authentication":"genericCredentialType","genericAuthType":"httpHeaderAuth","url":expr("{{ 'https://api.nango.dev/proxy/gmail/v1/users/me/threads/' + encodeURIComponent($json.threadId) }}"),"sendHeaders":true,"headerParameters":{"parameters":[{"name":"Provider-Config-Key","value":"google-mail"},{"name":"Connection-Id","value":expr("{{ $json.connectionId }}")}]},"options":{"timeout":15000,"redirect":{"redirect":{"followRedirects":false}},"response":{"response":{"fullResponse":true,"neverError":true,"responseFormat":"json"}}},"sendQuery":true,"queryParameters":{"parameters":[{"name":"format","value":"minimal"}]}}}});
+const guard=node({type:"n8n-nodes-base.code",version:2,config:{name:"Contrôler le dernier message et le brouillon",parameters:{jsCode:`const plans=$('Composer le brouillon Gmail').all();
+return $input.all().map(({json:r},i)=>{
+ const t=plans[i]?.json;
+ if(!t)throw Error('Action Gmail absente.');
+ const messages=r.body?.messages;
+ const valid=r.statusCode===200&&r.body?.id===t.threadId&&Array.isArray(messages)&&messages.length>0&&messages.every(m=>m.id&&m.threadId===t.threadId&&Array.isArray(m.labelIds));
+ if(valid){
+  const drafts=messages.filter(m=>m.labelIds.includes('DRAFT'));
+  const last=messages.filter(m=>!m.labelIds.includes('DRAFT')).at(-1);
+  const current=last?.id===t.gmailId&&!last.labelIds.some(x=>['SENT','TRASH','SPAM'].includes(x));
+  const unchanged=t.draftId?!!t.draftMessageId&&drafts.length===1&&drafts[0].id===t.draftMessageId:!drafts.length;
+  if(current&&unchanged)return {json:{...t,allowed:true},pairedItem:{item:i}};
+ }
+ const status=valid?'changed':'unverified';
+ return {json:{allowed:false,scope:t.scope,kind:'mail_draft_result',entity:t.messageKey,requestId:'',payload:JSON.stringify({status,createdAt:new Date().toISOString()})},pairedItem:{item:i}};
+});`}}});
+const route=ifElse({version:2.2,config:{name:"Action toujours valable ?",parameters:{"conditions":{"options":{"caseSensitive":true,"typeValidation":"strict","version":2},"conditions":[{"leftValue":expr("{{ $json.allowed === true }}"),"operator":{"type":"boolean","operation":"true","singleValue":true}}],"combinator":"and"},"options":{}}}});
+const refused=ifElse({version:2.2,config:{name:"Refus confirmé ?",parameters:{"conditions":{"options":{"caseSensitive":true,"typeValidation":"strict","version":2},"conditions":[{"leftValue":expr("{{ $json.discard === true }}"),"operator":{"type":"boolean","operation":"true","singleValue":true}}],"combinator":"and"},"options":{}}}});
+const removeDraft=node({type:"n8n-nodes-base.httpRequest",version:4.2,config:{name:"Supprimer le brouillon refusé",onError:"continueRegularOutput",parameters:{"authentication":"genericCredentialType","genericAuthType":"httpHeaderAuth","method":"DELETE","url":expr("{{ 'https://api.nango.dev/proxy/gmail/v1/users/me/drafts/' + encodeURIComponent($json.draftId) }}"),"sendHeaders":true,"headerParameters":{"parameters":[{"name":"Provider-Config-Key","value":"google-mail"},{"name":"Connection-Id","value":expr("{{ $json.connectionId }}")}]},"sendBody":false,"options":{"timeout":20000,"redirect":{"redirect":{"followRedirects":false}},"response":{"response":{"fullResponse":true,"neverError":true,"responseFormat":"text"}}}}}});
+const removed=node({type:"n8n-nodes-base.code",version:2,config:{name:"Contrôler la suppression",parameters:{"jsCode":"const plans=$('Refus confirmé ?').all(0);\nreturn $input.all().map(({json:r},i)=>{\n const t=plans[i]?.json;\n if(!t?.discard||!t.draftId||t.send)throw Error('Refus invalide.');\n const status=[200,204].includes(r.statusCode)?'ignored':'unknown';\n return {json:{scope:t.scope,kind:'mail_draft_result',entity:t.messageKey,requestId:'',payload:JSON.stringify({status,httpStatus:r.statusCode||null,createdAt:new Date().toISOString()})},pairedItem:{item:i}};\n});"}}});
+const create=node({type:"n8n-nodes-base.httpRequest",version:4.2,config:{name:"Créer le brouillon dans Gmail",onError:"continueRegularOutput",parameters:{"authentication":"genericCredentialType","genericAuthType":"httpHeaderAuth","method":"POST","url":expr("{{ 'https://api.nango.dev/proxy/gmail/v1/users/me/'+($json.draftId?'drafts/send':$json.send?'messages/send':'drafts') }}"),"sendHeaders":true,"headerParameters":{"parameters":[{"name":"Provider-Config-Key","value":"google-mail"},{"name":"Connection-Id","value":expr("{{ $json.connectionId }}")}]},"sendBody":true,"specifyBody":"json","jsonBody":expr("{{ $json.gmailPayload }}"),"options":{"timeout":20000,"redirect":{"redirect":{"followRedirects":false}},"response":{"response":{"fullResponse":true,"neverError":true,"responseFormat":"text"}}}}}});
+const result=node({type:'n8n-nodes-base.code',version:2,config:{name:'Confirmer le brouillon créé',parameters:{jsCode:`const plans=$('Refus confirmé ?').all(1);
 return $input.all().map((item,i)=>{
  const r=item.json,p=plans[i]?.json;
  if(!p)throw Error('Message absent.');
  let body=r.body;try{if(typeof body==='string')body=JSON.parse(body)}catch{}
  const ok=[200,201].includes(r.statusCode)&&typeof body?.id==='string'&&!!body.id;
- const status=p.discard?([200,204].includes(r.statusCode)?'ignored':'unknown'):ok?(p.send?'sent':'created'):'unknown';
- return {json:{scope:p.scope,kind:'mail_draft_result',entity:p.messageKey,requestId:'',payload:JSON.stringify({status,draftId:status==='created'?body.id:undefined,createdAt:new Date().toISOString()})},pairedItem:{item:i}};
+ const status=ok?(p.send?'sent':'created'):'unknown';
+ return {json:{scope:p.scope,kind:'mail_draft_result',entity:p.messageKey,requestId:'',payload:JSON.stringify({status,draftId:status==='created'?body.id:undefined,messageId:status==='created'?body?.message?.id:status==='sent'?body.id:undefined,httpStatus:Number.isInteger(r.statusCode)?r.statusCode:null,createdAt:new Date().toISOString()})},pairedItem:{item:i}};
 });`}}});
 const save=node({type:'n8n-nodes-base.dataTable',version:1.1,config:{name:'Archiver le brouillon Gmail',parameters:{operation:'upsert',dataTableId:{__rl:true,mode:'id',value:'8aCc7MSHqBrdBtGH'},matchType:'allConditions',filters:{conditions:[{keyName:'scope',keyValue:expr("{{ $json.scope }}")},{keyName:'kind',keyValue:'mail_draft_result'},{keyName:'entity',keyValue:expr("{{ $json.entity }}")}]},columns:{mappingMode:'defineBelow',value:{scope:expr("{{ $json.scope }}"),kind:expr("{{ $json.kind }}"),entity:expr("{{ $json.entity }}"),requestId:expr("{{ $json.requestId }}"),payload:expr("{{ $json.payload }}")},schema:[{id:'scope',displayName:'scope',type:'string',display:true,required:false},{id:'kind',displayName:'kind',type:'string',display:true,required:false},{id:'entity',displayName:'entity',type:'string',display:true,required:false},{id:'requestId',displayName:'requestId',type:'string',display:true,required:false},{id:'payload',displayName:'payload',type:'string',display:true,required:false}]},options:{}}}});
 
 const immediate=trigger({type:'n8n-nodes-base.executeWorkflowTrigger',version:1.1,config:{name:'Traiter une réponse maintenant',parameters:{inputSource:'passthrough'}}});
 export default workflow('cognalys-nango-drafts','COGNALYS V2 - Gmail Nango - Questions en brouillon')
- .add(schedule).to(memberships).to(ingests).to(claims).to(tasks).to(connections).to(match).to(profile).to(verify).to(claim).to(fresh).to(mime).to(create).to(result).to(save)
+ .add(schedule).to(memberships).to(ingests).to(claims).to(tasks).to(connections).to(match).to(profile).to(verify).to(claim).to(fresh).to(mime).to(beforeAction).to(guard)
+ .to(route.onTrue(refused.onTrue(removeDraft.to(removed).to(save)).onFalse(create.to(result).to(save))).onFalse(save))
  .add(manual).to(memberships)
  .add(immediate).to(memberships);
