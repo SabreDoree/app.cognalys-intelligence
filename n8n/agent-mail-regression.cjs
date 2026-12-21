@@ -93,8 +93,9 @@ const revised=prepare({text:'Finalement ce sera 300 m².',priorRequest:old},{cat
 check(revised.intake.lines[0].quantity===300&&!revised.fields.includes('vos prestations souhaitées'),'correction sans répéter la prestation');
 const legacyQuestions=prepare({},{questions:undefined,ask:[{field:'quantity',text:'Pourriez-vous indiquer la superficie ?'}]});
 check(legacyQuestions.draftPlan.body.includes('indiquer la superficie'),'ancien champ ask');
-const rows=[cfg,link,row('mail_cursor','cursor',{checkedAt:1,mailboxId:mailboxAddress,created:'2026-01-01',mailboxAddress,generation})];
+const rows=[cfg,link,row('mail_cursor','cursor',{checkedAt:1,labelVersion:3,labelReady:true,mailboxId:mailboxAddress,created:'2026-01-01',mailboxAddress,generation})];
 const req={actor:{role:'manager'},requestId:token,source:'app',scope,params:{expectedScope:scope},command:'mail.report'};
+check(service(req,rows,token).result.sync.labelsReady,'six libellés Gmail synchronisés');
 const report=(b,extras=[])=>service(req,[...rows,row('mail_ingest',key,b),...extras],token).result.report[0];
 check(report({...first,gmailId:undefined}).items[0].draft==='legacy','rapport historique');
 check(report(first).items[0].draft==='automatic'&&report(manual).items[0].draft==='planned','rapport avant confirmation');

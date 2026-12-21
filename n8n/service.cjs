@@ -207,7 +207,7 @@ function service(req, rows, token, now=new Date().toISOString()) {
     const cursor=cursorEvent?.data;
     const sync=mailbox?{
       checkedAt:cursor?.checkedAt||null,partial:cursor?.partial===true,
-      pendingLabels:cursor?.pending?.length||0,labelsReady:cursor?.labelVersion===2&&cursor?.labelReady===true,
+      pendingLabels:cursor?.pending?.length||0,labelsReady:cursor?.labelVersion>=2&&cursor?.labelReady===true,
       pendingAnalysis:events.filter(e=>e.kind==='mail_queue'&&visible(e.data)).length
     }:null;
     return out({config,report,sync,mailboxAddress:mailbox?.mailboxAddress||''});
