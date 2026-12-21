@@ -172,4 +172,36 @@ const jobs=fromPoll('labelBatch')(get({'Lire les libellés Gmail':[listed],'Iden
 check(createLabels.length===5&&jobs.length===6&&jobs.every((job,i)=>job.body.ids[0]===ids[i]&&job.body.addLabelIds[0]===['Q','L0','L1','L2','L3','L4'][i]),'six libellés sans recréer celui des devis');
 const retained=fromPoll('confirmLabel')(get({'Avancer après traitement complet':[cursor],'Préparer le marquage Gmail':jobs}),input([204,503,204,204,204,204].map(statusCode=>({statusCode}))))[0].json;
 check(JSON.parse(retained.payload).pending.join('')===ids[1],'seul le marquage en échec reste en attente');
+
+// Parcours responsable → boîte de l’entreprise → résultat public.
+const connectNodes=JSON.parse(readFile('agent-mail.workflow.json')).nodes;
+const connectStep=name=>execute(connectNodes.find(n=>n.name===name).parameters.jsCode);
+const refreshBody={action:'refresh',expectedScope:scope,expectedMailbox:mailboxAddress,connectionId:'foreign',ownerUid:'foreign'};
+const authRefresh=(role,body=refreshBody)=>connectStep('Autoriser le responsable')(get({'Agent Mail':[{body}]}),input([{scope,role,uid,authenticated:true,authorized:true}]))[0].json;
+const actor=authRefresh('manager');
+check(actor.allowed&&!authRefresh('member').allowed&&!authRefresh('manager',{...refreshBody,expectedScope:other}).allowed,'responsable et périmètre de la relève');
+const attached={connection_id:'owned',created:'2026-01-01',provider_config_key:'google-mail',tags:{organization_id:scope,application:'cognalys-mail',mail_generation:generation}};
+const bind=connections=>connectStep('Vérifier le rattachement')(get({'Autoriser le responsable':[actor],'Agent Mail':[{body:refreshBody}],'Lister les boîtes':[{statusCode:200,body:{connections}}]}),input([link]))[0].json;
+const activeBox=bind([attached]);
+check(activeBox.refresh&&activeBox.ownerUid===uid&&activeBox.connectionId==='owned'&&!bind([]).refresh&&!bind([{...attached,tags:{...attached.tags,organization_id:other}}]).refresh&&!bind([{...attached,errors:[{}]}]).refresh,'boîte active résolue côté serveur');
+const lease=id=>({id,scope,kind:'mail_poll_lock',entity:'owned',payload:JSON.stringify({started:Date.now()})});
+const race=id=>fromPoll('winner')(get({'Vérifier le profil':[activeBox],'Réserver la relève':[lease(id)]}),input([lease(2),lease(1)]))[0].json;
+check(!race(1).busy&&race(2).busy,'une seule relève simultanée');
+const publicResult=r=>connectStep('Retourner le bilan de relève')(get({}),input([r]))[0].json;
+check(!publicResult({error:'Erreur interne'}).ok&&publicResult({pollStatus:'busy'}).busy&&publicResult({pollStatus:'partial',processed:1}).partial,'erreurs et relève déjà active');
+const finalRow=row('mail_cursor','owned',{generation,mailboxId:mailboxAddress,attemptAt:1,checkedAt:1});
+const summary=fromPoll('report')(get({'Éviter deux relèves simultanées':[race(1)],'Enregistrer le curseur':[finalRow],'Vérifier le profil':[{...activeBox,mailboxId:mailboxAddress}],'Traiter dans le moteur existant':[{ok:true},{ok:true,replayed:true}]}),input([]))[0].json;
+check(publicResult(summary).processed===1&&!JSON.stringify(publicResult(summary)).includes(mailboxAddress),'décompte des nouveaux mails sans identifiants');
+const textResponse=(send,data)=>JSON.parse(saveResult(get({'Refus confirmé ?':[{...requestPlan,send}]}),input([{statusCode:200,data}]))[0].json.payload);
+check(textResponse(true,'{"id":"s1"}').status==='sent'&&textResponse(false,'{"id":"d1","message":{"id":"m1"}}').messageId==='m1'&&textResponse(true,'').status==='unknown','réponse texte n8n pour envoi et brouillon');
+const copied=normalizeMail(get({}),input([{...full,message:{...full.message,headers:{...full.message.headers,cc:'copie@example.org'}}}]))[0].json;
+check(!copied.directEligible&&prepare({...copied,timeline:[]}).draftPlan?.delivery==='review','copie visible soumise à validation');
+const none={...policy,questionMode:'off',ask:false,informationMode:'off',prepare:false};
+check(!prepare({policy:none}).draftPlan&&!prepare({...sampleInfo,policy:none},infoResult).draftPlan,'deux familles de réponses désactivées');
+const ack=prepare({policy:{...none,reply:true}});
+check(ack.draftPlan?.delivery==='gmail'&&!task(ack,'manager',[row('mail_config','company',{...none,reply:true},12)])[0]?.send,'accusé de réception jamais envoyé seul');
+const configRequest={...req,command:'mail.configure',params:{expectedScope:scope,revision:1,autoSend:false,style:'professional',signature:'',details:'',ask:true,prepare:true,informationMode:'auto',questionMode:'auto',confirmAutomaticQuestions:true,confirmAutomaticInformation:true}};
+const refusedConfig=(patch,role='manager')=>{try{service({...configRequest,actor:{role},params:{...configRequest.params,...patch}},rows,token);return false}catch{return true}};
+check(refusedConfig({},'member')&&refusedConfig({autoSend:true})&&refusedConfig({confirmAutomaticQuestions:false})&&refusedConfig({confirmAutomaticInformation:false}),'permissions réservées et confirmation des deux automatismes');
+check(service(configRequest,rows,token).event.kind==='mail_config','enregistrement explicite des deux autorisations');
 console.log(passed+' contrôles réussis');

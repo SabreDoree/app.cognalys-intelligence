@@ -120,41 +120,93 @@ const AgentMail = (() => {
   const labels={information:'Informations',quote_request:'Demande de devis',advertising:'Publicité',spam:'Indésirable',review:'À vérifier',other:'Autre'};
   const statuses={draft:'Devis prêt à envoyer',accepted:'Envoi accepté',earlier:'Version précédente envoyée',unknown:'Envoi à vérifier'};
   const questions={legacy:'Ancienne proposition sans confirmation Gmail. Aucun rattrapage automatique.',changed:'Fil ou brouillon modifié dans Gmail. Action annulée.',unverified:'Vérification Gmail impossible. Action suspendue.',delayed:'En attente depuis plus de 35 minutes. Vérifiez Gmail avant de répondre.',review:'Brouillon Gmail à approuver',automatic:'Envoi automatique en cours · confirmation Gmail attendue',approved:'Approuvé · envoi en cours',discarding:'Suppression du brouillon en cours',ignored:'Refusé · brouillon supprimé',expired:'Brouillon obsolète · aucun envoi',sent:'Envoi accepté par Gmail',planned:'Brouillon Gmail en préparation',unknown:'Résultat à vérifier dans Gmail',created:'Brouillon créé dans Gmail'};
-  const info=t=>'<details class="am-info"><summary aria-label="Explication">i</summary><p>'+escape(t)+'</p></details>';
   function link(q){
     if(q?.source!=='email')return '';
     const label='Devis généré par l’agent Mail';
     return identity()&&q.activeMail!==false?'<a class="am-link" href="#agent-mail/'+encodeURIComponent(q.quoteId)+'">'+label+' ↗</a>':'<span class="am-link">'+label+'</span>';
   }
+  const modes={off:'Désactivé',review:'À valider',auto:'Automatique'};
+  function autoSummary(c){
+    const labels=[];
+    if(c.questionMode==='auto')labels.push('questions de devis');
+    if(c.informationMode==='auto')labels.push('renseignements');
+    return labels.length?'Envoi automatique · '+labels.join(' et '):'Aucun envoi automatique';
+  }
   function options(c){
-    const row=(key,label,help)=>'<div class="am-row"><label><input type="checkbox" name="'+key+'" '+(c[key]?'checked':'')+'> '+label+'</label>'+info(help)+'</div>';
-    return `<details class="am-box"><summary>Autorisations, mémoire et rédaction</summary>
+    const modeRow=(key,title,help)=>{
+      const value=c[key]||'review';
+      return `<div class="am-perm">
+        <div><strong id="am-${key}">${title}</strong><p id="am-${key}-help">${help}</p></div>
+        <div class="am-modes" role="radiogroup" aria-labelledby="am-${key}" aria-describedby="am-${key}-help">
+          ${Object.entries(modes).map(([v,t])=>`<label class="am-choice am-${v}"><input type="radio" name="${key}" value="${v}" ${v===value?'checked':''}><span><b aria-hidden="true">${({off:'×',review:'◷',auto:'✓'})[v]}</b>${t}</span></label>`).join('')}
+        </div></div>`;
+    };
+    const toggle=(key,title,help)=>`<label class="am-perm"><span><strong>${title}</strong><small>${help}</small></span><span class="am-switch"><input type="checkbox" role="switch" name="${key}" ${c[key]?'checked':''}><span aria-hidden="true"></span></span></label>`;
+    const tabs={rules:'Autorisations',knowledge:'Connaissances',writing:'Rédaction'};
+    return `<details class="am-box am-prefs"><summary>Autorisations de l’agent <span class="am-summary">${autoSummary(c)}</span></summary>
       <form data-am-form>
-      ${row('prepare','Préparer les devis en brouillon','Le devis est créé après réception des prestations, quantités, adresses et téléphone. Si vous décochez cette option, les demandes restent visibles dans le rapport.')}
-      ${row('reply','Préparer un accusé de réception dans Gmail','L’agent rédige un accusé de réception pour une demande ou des précisions. Vous vérifiez le brouillon dans Gmail et décidez de l’envoyer.')}
-      <div class="am-row"><strong>Questions pour compléter le devis</strong>${info('L’agent demande uniquement les informations manquantes, par exemple le téléphone, les adresses de facturation et d’intervention ou les quantités. Les réponses incertaines restent à valider.')}</div>
-      <label>Que doit faire l’agent quand il manque une information ?
-        <select name="questionMode">${Object.entries({review:'Créer un brouillon Gmail à approuver dans Agent Mail',auto:'Envoyer les questions sans mon approbation',off:'Ne pas préparer de questions'}).map(([v,t])=>'<option value="'+v+'" '+(v===(c.questionMode||'review')?'selected':'')+'>'+t+'</option>').join('')}</select>
-      </label>
-      <p>En mode automatique, l’agent poursuit l’échange tant que le client apporte des précisions. Il demande seulement ce qui manque et vous laisse la main si la réponse est ambiguë ou répétitive. Un changement de réglages s’applique aux prochains messages et invalide les propositions en attente.</p>
-      <div class="am-row am-danger"><label><input type="checkbox" disabled> Autoriser l’agent à envoyer le devis à ma place · Déconseillé</label>${info('Un prix, un destinataire ou une quantité erronés peuvent engager votre entreprise. Prenez le temps de maîtriser l’outil et de relire chaque devis. L’envoi automatique est verrouillé.')}</div>
-      <p>Les accusés de réception seuls restent en brouillon Gmail. Chaque devis nécessite votre confirmation.</p>
-      <div class="am-row"><strong>Questions commerciales</strong>${info('Horaires, zone d’intervention et prestations. Le mode automatique exige une réponse publique pertinente et une demande claire. Les engagements, remises et situations incertaines restent à vérifier.')}</div>
-      <label>Quand un client demande un renseignement
-        <select name="informationMode">${Object.entries({review:'Préparer un brouillon à approuver',auto:'Autoriser les réponses automatiques',off:'Classer sans préparer de réponse'}).map(([v,t])=>'<option value="'+v+'" '+(v===(c.informationMode||'review')?'selected':'')+'>'+t+'</option>').join('')}</select>
-      </label>
-      <label>Réponses publiques de l’entreprise
-        <textarea name="publicAnswers" maxlength="4000" rows="5" aria-describedby="am-public-help" placeholder="Nous intervenons à Lyon et Villeurbanne.&#10;Nous sommes ouverts le samedi de 9 h à 12 h.">${escape(c.publicAnswers)}</textarea>
-      </label>
-      <p id="am-public-help">Écrivez une réponse complète par ligne. L’agent choisit les phrases adaptées et peut confirmer une prestation du catalogue. N’indiquez ni tarifs ni données confidentielles. Maximum 30 réponses de 350 caractères, dans la limite de 4 000 caractères.</p>
-      <label>Mémoire interne de l’entreprise
-        <textarea rows="5" maxlength="2000" name="memory" aria-describedby="am-memory-help" placeholder="Ex. Pour les vitrages, demander si les deux faces sont accessibles. Nous intervenons dans toute la métropole de Lyon.">${escape(c.memory)}</textarea>
-      </label>
-      <p id="am-memory-help">Indiquez les habitudes de l’équipe, les zones desservies et les précisions utiles pour vos devis. Cette mémoire est partagée avec l’IA pour les prochains mails de cette entreprise. Évitez les secrets et les données de vos clients. Seul le catalogue fixe les désignations et les prix. 2 000 caractères maximum.</p>
-      <label>Style d’écriture<select name="style">${Object.entries({professional:'Professionnel',warm:'Chaleureux',brief:'Concis'}).map(([v,t])=>'<option value="'+v+'" '+(v===c.style?'selected':'')+'>'+t+'</option>').join('')}</select></label>
-      <label>Informations à toujours inclure<textarea rows="3" maxlength="1000" name="details" placeholder="Délais, modalités de rendez-vous…">${escape(c.details)}</textarea></label>
-      <label>Signature<textarea rows="3" maxlength="600" name="signature" placeholder="Nom, entreprise et coordonnées">${escape(c.signature)}</textarea></label>
-      <div class="actions"><button class="primary">Enregistrer pour l’entreprise</button><span role="status"></span></div></form></details>`;
+        <div class="am-tabs" role="group" aria-label="Réglages de l’agent">${Object.entries(tabs).map(([key,title])=>`<button type="button" class="secondary" data-am-tab="${key}" aria-pressed="${key==='rules'}" aria-controls="am-${key}">${title}</button>`).join('')}</div>
+        <div id="am-rules" data-am-panel="rules">
+          <h3>Réponses aux clients</h3>
+          <div class="am-guide">
+            <div><strong>Désactivé</strong>Le message est classé, sans proposer ce type de réponse.</div>
+            <div><strong>À valider</strong>Vous pouvez modifier le brouillon, l’envoyer ou le refuser ici.</div>
+            <div><strong>Automatique</strong>L’agent peut envoyer sans relecture. En cas de doute, il vous laisse la main.</div>
+          </div>
+          ${modeRow('questionMode','Compléter une demande de devis','Demander les précisions manquantes, par exemple la surface ou l’adresse du chantier. L’agent attend une information nouvelle avant de relancer.')}
+          ${modeRow('informationMode','Répondre aux questions commerciales','Utiliser vos réponses publiques ou confirmer une prestation active. Les tarifs, remises et engagements nécessitent votre attention.')}
+          <p class="am-hint" data-am-no-facts>Pour répondre sur vos horaires ou votre zone d’intervention, ajoutez des réponses publiques dans Connaissances.</p>
+          <h3>Préparation des documents</h3>
+          ${toggle('prepare','Préparer le devis PDF','Créer un brouillon dans Cognalys dès que le dossier est complet. Les tarifs proviennent du catalogue. Ce droit est indépendant des questions au client.')}
+          ${toggle('reply','Préparer un accusé de réception','Remercier le client dans la réponse à sa demande de devis. Si le message contient seulement un accusé, il reste en brouillon dans Gmail.')}
+          <div class="am-perm"><div><strong>Envoyer le devis au client</strong><p>Le responsable relit le PDF et confirme son envoi depuis Cognalys.</p></div><span class="am-locked">Validation obligatoire</span></div>
+          <p class="am-hint">Tant que Gmail est connecté, la relève et le classement restent actifs. Vous pouvez suspendre l’agent sur un fil depuis Conversations.</p>
+        </div>
+        <div id="am-knowledge" data-am-panel="knowledge" hidden>
+          <label>Réponses publiques de l’entreprise
+            <textarea name="publicAnswers" maxlength="4000" rows="5" aria-describedby="am-public-help" placeholder="Nous intervenons à Lyon et Villeurbanne.&#10;Nous sommes ouverts le samedi de 9 h à 12 h.">${escape(c.publicAnswers)}</textarea>
+          </label>
+          <p id="am-public-help">L’agent peut reprendre ces phrases dans ses réponses aux clients. Une réponse complète par ligne, sans prix ni données confidentielles. Maximum 30 lignes de 350 caractères, dans la limite de 4 000 caractères.</p>
+          <label>Mémoire interne de l’entreprise
+            <textarea rows="4" maxlength="2000" name="memory" aria-describedby="am-memory-help" placeholder="Pour les vitrages, demander si les deux faces sont accessibles.">${escape(c.memory)}</textarea>
+          </label>
+          <p id="am-memory-help">Ces consignes sont transmises à l’IA pour préparer les devis. Évitez les secrets et les données de vos clients. 2 000 caractères maximum.</p>
+        </div>
+        <div id="am-writing" data-am-panel="writing" hidden>
+          <label>Ton des réponses<select name="style">${Object.entries({professional:'Professionnel',warm:'Chaleureux',brief:'Concis'}).map(([v,t])=>'<option value="'+v+'" '+(v===c.style?'selected':'')+'>'+t+'</option>').join('')}</select></label>
+          <label>Mentions à ajouter aux réponses<textarea rows="3" maxlength="1000" name="details" placeholder="Modalités de rendez-vous, délais habituels…">${escape(c.details)}</textarea></label>
+          <label>Signature<textarea rows="3" maxlength="600" name="signature" placeholder="Nom, entreprise et coordonnées">${escape(c.signature)}</textarea></label>
+          <p>Les mentions et la signature sont aussi visibles dans les réponses automatiques.</p>
+        </div>
+        <div class="am-save">
+          <p>Les modifications concernent toute l’entreprise. Enregistrer invalide les propositions en attente dans Cognalys. Les brouillons restent dans Gmail.</p>
+          <div class="actions"><button type="reset" class="secondary" disabled>Annuler</button><button type="submit" class="primary" disabled>Enregistrer les modifications</button></div>
+          <span role="status" aria-live="polite"></span>
+        </div>
+      </form></details>`;
+  }
+  function nextPoll(ms){
+    const paris=new Intl.DateTimeFormat('fr-FR',{timeZone:'Europe/Paris',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+    for(let i=1;i<=180;i++){
+      const time=(Math.floor(ms/60000)+i)*60000;
+      const [h,m]=paris.format(time).split(':').map(Number);
+      if(h>=8&&h<18?m%10===0:h>=18&&h<23?m%30===0:((h+1)%24*60+m)%90===0)return time;
+    }
+  }
+  function pollBar(sync,mailboxAddress,config){
+    const fmt=(at,dateStyle)=>new Date(at).toLocaleString('fr-FR',{timeZone:'Europe/Paris',dateStyle,timeStyle:'short'});
+    const checked=sync?.checkedAt;
+    const hint=mailboxAddress?(checked?'Dernière relève réussie le '+fmt(checked,'short'):'Première relève non confirmée'):'Vérifiez ou connectez votre boîte dans Connexion Gmail.';
+    return `<div class="am-poll">
+      <div><strong>${escape(hint)}</strong>
+        ${mailboxAddress?`<small>Prochaine relève à ${escape(fmt(nextPoll(Date.now())))} · Paris</small><small>${autoSummary(config)}</small>`:''}</div>
+      <button type="button" class="primary" data-am-poll aria-describedby="am-poll-note" ${mailboxAddress?'':'disabled'}>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 5v6h-6M4 19v-6h6M20 11a8 8 0 0 0-14-4M4 13a8 8 0 0 0 14 4"/></svg>
+        <span>Actualiser maintenant</span>
+      </button>
+      <small id="am-poll-note">Relève les nouveaux mails de cette boîte et applique les autorisations enregistrées, y compris les envois automatiques.</small>
+      <span data-am-poll-status role="status" aria-live="polite"></span>
+    </div>`;
   }
   function page(s,revise){
     const owner=identity();
@@ -162,7 +214,7 @@ const AgentMail = (() => {
     queueMicrotask(()=>loadReport(document.querySelector('[data-am-report]'),s,owner,revise));
     return '<div class="am-page"><h1>Agent Mail</h1><p class="lead">Devis et renseignements commerciaux<br>'+cadence+'</p><details class="am-box" data-am-connection><summary>Connexion Gmail <span class="reference" data-am-address></span></summary>'+controls()+'</details><div data-am-report>Chargement du rapport…</div></div>';
   }
-  async function loadReport(root,s,owner,revise){
+  async function loadReport(root,s,owner,revise,notice=''){
     if(!root)return;
     const requestId=Symbol();
     root.mailRequest=requestId;
@@ -179,8 +231,7 @@ const AgentMail = (() => {
       const pending=report.reduce((n,g)=>n+g.documents.filter(d=>d.status==='draft'||d.status==='earlier').length,0);
       const health=[];
       if(sync){
-        health.push(sync.checkedAt?'Dernière relève réussie le '+new Date(sync.checkedAt).toLocaleString('fr-FR'):'Première relève non confirmée');
-        if(sync.checkedAt&&Date.now()-sync.checkedAt>35*60000)health.push('Relève en retard. Vérifiez la connexion Gmail.');
+        if(sync.checkedAt&&Date.now()>nextPoll(sync.checkedAt)+5*60000)health.push('Relève en retard. Vérifiez la connexion Gmail.');
         if(sync.partial)health.push('Relève incomplète. Les messages en échec seront repris.');
         if(sync.pendingAnalysis)health.push(sync.pendingAnalysis+' message(s) en attente d’analyse');
         if(sync.pendingLabels)health.push(sync.pendingLabels+' libellé(s) Gmail en attente');
@@ -210,7 +261,9 @@ const AgentMail = (() => {
       const selection=root.querySelector('[data-am-filter]')?.value||'';
       const term=root.querySelector('[data-am-search]')?.value||'';
       const opened=new Set([...root.querySelectorAll('details[data-am-key][open]')].map(e=>e.dataset.amKey));
-      root.innerHTML=options(config)+(health.length?'<p role="status">'+escape(health.join(' · '))+'</p>':'')+`<div class="list-heading"><h2>Conversations</h2><button class="secondary" data-am-refresh>Actualiser</button></div>
+      const settingsOpen=!!root.querySelector('.am-prefs')?.open;
+      const panelName=root.querySelector('[data-am-tab][aria-pressed=true]')?.dataset.amTab||'rules';
+      root.innerHTML=pollBar(sync,mailboxAddress,config)+options(config)+(health.length?'<p role="status">'+escape(health.join(' · '))+'</p>':'')+`<div class="list-heading"><h2>Conversations</h2><button class="secondary" type="button" data-am-refresh title="Recharge le rapport sans interroger Gmail">Relire le rapport</button></div>
         <div class="am-counts">${[['','Conversations',report.length],['approve','À approuver',count('approve')],['check','À vérifier',count('check')],['pending','Devis à valider',pending]].map(([f,title,n])=>`<button type="button" class="secondary" data-am-show="${f}"><strong>${n}</strong>${title}</button>`).join('')}</div>
         <div class="am-filters"><input type="search" data-am-search placeholder="Client, objet ou résumé" aria-label="Rechercher une conversation">
         <select aria-label="Filtrer les conversations" data-am-filter>${Object.entries(filters).map(([v,title])=>`<option value="${v}">${title}</option>`).join('')}</select></div>
@@ -254,7 +307,7 @@ const AgentMail = (() => {
       root.querySelectorAll('[data-am-show]').forEach(b=>b.onclick=()=>{filter.value=b.dataset.amShow;search.value='';draw();});
       search.oninput=draw;filter.onchange=draw;
       if(target)list.querySelector('[data-am-target]')?.scrollIntoView({block:'start'});
-      root.querySelector('[data-am-refresh]').onclick=()=>loadReport(root,s,owner,revise);
+      root.querySelector('[data-am-poll-status]').textContent=notice;
 
       list.onclick=async e=>{
         const button=e.target.closest('[data-am-thread],[data-am-state]');
@@ -307,17 +360,85 @@ const AgentMail = (() => {
           revise(quote);
         }catch(error){if(current())b.textContent=error.message;}
       };
-      const form=root.querySelector('form');
+      const form=root.querySelector('[data-am-form]'),prefs=form.closest('details');
+      const save=form.querySelector('[type=submit]'),reset=form.querySelector('[type=reset]'),msg=form.querySelector('[role=status]');
+      const tabs=[...form.querySelectorAll('[data-am-tab]')];
+      const selectPanel=name=>{
+        tabs.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.amTab===name)));
+        form.querySelectorAll('[data-am-panel]').forEach(p=>p.hidden=p.dataset.amPanel!==name);
+      };
+      tabs.forEach(b=>b.onclick=()=>selectPanel(b.dataset.amTab));
+      prefs.open=settingsOpen;
+      selectPanel(panelName);
+      const values=()=>JSON.stringify([...new FormData(form)]);
+      const initial=values();
+      let saving=false;
+      const update=()=>{
+        const dirty=values()!==initial;
+        reset.disabled=save.disabled=saving||!dirty;
+        form.querySelector('[data-am-no-facts]').hidden=!!form.elements.publicAnswers.value.trim()||form.elements.informationMode.value==='off';
+        msg.textContent=dirty?'Modifications non enregistrées.':'';
+      };
+      form.oninput=update;
+      form.onreset=()=>queueMicrotask(update);
+      update();
+      const canRefresh=()=>{
+        if(saving||root.polling)return false;
+        if(values()!==initial){prefs.open=true;msg.textContent='Enregistrez ou annulez les modifications avant d’actualiser.';msg.scrollIntoView({block:'nearest'});return false;}
+        if([...list.querySelectorAll('[data-am-edit]')].some(t=>t.value!==t.defaultValue)){
+          return window.confirm('Actualiser effacera le texte modifié dans la réponse en cours. Continuer ?');
+        }
+        return true;
+      };
+      root.querySelector('[data-am-refresh]').onclick=()=>{if(current()&&canRefresh())loadReport(root,s,owner,revise);};
+      const poll=root.querySelector('[data-am-poll]'),feedback=root.querySelector('[data-am-poll-status]');
+      poll.onclick=async()=>{
+        if(!current()||!mailboxAddress||poll.disabled||!canRefresh())return;
+        root.polling=true;poll.disabled=true;
+        const others=[...root.children].filter(el=>!el.contains(poll));
+        others.forEach(el=>el.inert=true);
+        const caption=poll.querySelector('span');
+        caption.textContent='Relève en cours…';
+        poll.setAttribute('aria-busy','true');
+        feedback.textContent='Vérification de Gmail et traitement des nouveaux messages…';
+        try{
+          const r=await QuoteAPI.request('mail/connect',{action:'refresh',expectedScope,expectedMailbox:mailboxAddress});
+          if(!current())return;
+          if(r.ok!==true||(!r.busy&&!Number.isSafeInteger(r.processed)))throw Error('Relève non confirmée. Relisez le rapport avant de réessayer.');
+          const status=r.busy?'Une relève est déjà en cours. Relisez le rapport dans un instant.':r.partial?'Relève partielle. Vérifiez les messages en attente.':r.processed===0?'Relève terminée. Aucun nouveau message.':r.processed===1?'Relève terminée. Un nouveau message traité.':'Relève terminée. '+r.processed+' nouveaux messages traités.';
+          await loadReport(root,s,owner,revise,status);
+        }catch(error){if(current())feedback.textContent=error.message||'Relève non confirmée.';}
+        finally{
+          root.polling=false;
+          others.forEach(el=>el.inert=false);
+          if(poll.isConnected){caption.textContent='Actualiser maintenant';poll.disabled=false;poll.removeAttribute('aria-busy');}
+        }
+      };
       form.onsubmit=async e=>{
-        e.preventDefault();e.stopPropagation();if(!current())return;
-        const f=new FormData(form),msg=form.querySelector('[role=status]'),button=form.querySelector('button');
+        e.preventDefault();e.stopPropagation();if(!current()||saving||save.disabled)return;
+        const f=new FormData(form);
         const questionMode=f.get('questionMode'),informationMode=f.get('informationMode');
-        if(informationMode==='auto'&&!window.confirm('Autoriser l’envoi sans relecture des réponses commerciales fondées sur ces phrases publiques ou les prestations actives du catalogue ?'))return;
-        if(questionMode==='auto'&&!window.confirm('Autoriser l’agent à poursuivre chaque échange et à envoyer les questions manquantes sans relecture humaine ? Les devis resteront à valider.'))return;
-        button.disabled=true;
-        try{const r=await QuoteAPI.call(s.sessionId,'mail.configure',{expectedScope,revision:config.revision,prepare:f.has('prepare'),reply:f.has('reply'),informationMode,publicAnswers:f.get('publicAnswers'),confirmAutomaticInformation:informationMode==='auto',questionMode,ask:questionMode!=='off',confirmAutomaticQuestions:questionMode==='auto',autoSend:false,memory:f.get('memory'),style:f.get('style'),details:f.get('details'),signature:f.get('signature')});
-          if(current()){await loadReport(root,s,owner,revise);const updated=root.querySelector('form');if(updated){updated.closest('details').open=true;updated.querySelector('[role=status]').textContent='Réglages enregistrés pour les prochains messages.';}}
-        }catch(error){msg.textContent=error.message;}finally{button.disabled=false;}
+        const publicAnswers=f.get('publicAnswers');
+        const facts=publicAnswers.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+        if(facts.length>30||facts.some(x=>x.length>350||/[<>\u0000-\u001f\u007f]/.test(x))){
+          selectPanel('knowledge');form.elements.publicAnswers.focus();
+          msg.textContent='Utilisez au maximum 30 lignes de 350 caractères, sans balises ni tabulations.';return;
+        }
+        const automatic=[];
+        if(questionMode==='auto')automatic.push('les questions pour compléter un devis');
+        if(informationMode==='auto')automatic.push('les réponses commerciales issues de vos phrases publiques ou du catalogue');
+        if(automatic.length&&!window.confirm('Autoriser l’agent à envoyer sans relecture '+automatic.join(' et ')+' ? Les devis restent soumis à votre validation.'))return;
+        saving=true;save.disabled=reset.disabled=true;form.inert=true;
+        msg.textContent='Enregistrement…';
+        try{
+          await QuoteAPI.call(s.sessionId,'mail.configure',{expectedScope,revision:config.revision,prepare:f.has('prepare'),reply:f.has('reply'),informationMode,publicAnswers,confirmAutomaticInformation:informationMode==='auto',questionMode,ask:questionMode!=='off',confirmAutomaticQuestions:questionMode==='auto',autoSend:false,memory:f.get('memory'),style:f.get('style'),details:f.get('details'),signature:f.get('signature')});
+          if(current()){
+            await loadReport(root,s,owner,revise);
+            const updated=root.querySelector('[data-am-form]');
+            if(updated&&identity()===owner)updated.querySelector('[role=status]').textContent='Réglages enregistrés pour les prochains messages.';
+          }
+        }catch(error){if(current())msg.textContent=error.message;}
+        finally{saving=false;form.inert=false;if(form.isConnected)save.disabled=reset.disabled=false;}
       };
     }catch(error){if(current())root.textContent=error.message;}
   }

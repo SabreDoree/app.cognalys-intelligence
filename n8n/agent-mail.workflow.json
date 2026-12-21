@@ -75,7 +75,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "const a=$input.first().json;\nconst action=$('Agent Mail').first().json.body?.action;\nif ($('Agent Mail').first().json.body?.expectedScope!==a.scope || a.authenticated!==true || a.authorized!==true || a.role!=='manager' ||\n    typeof a.uid!=='string' || !a.uid || typeof a.scope!=='string' || !/^[a-f0-9]{64}$/.test(a.scope) ||\n    !['status','connect','disconnect'].includes(action)||(action==='disconnect'&&$('Agent Mail').first().json.body?.confirm!==true)) return [{json:{ok:false,error:'Accès refusé.'}}];\nreturn [{json:{allowed:true,action,scope:a.scope,uid:a.uid}}];"
+        "jsCode": "const a=$input.first().json;\nconst action=$('Agent Mail').first().json.body?.action;\nif ($('Agent Mail').first().json.body?.expectedScope!==a.scope || a.authenticated!==true || a.authorized!==true || a.role!=='manager' ||\n    typeof a.uid!=='string' || !a.uid || typeof a.scope!=='string' || !/^[a-f0-9]{64}$/.test(a.scope) ||\n    !['status','connect','disconnect','refresh'].includes(action)||(action==='disconnect'&&$('Agent Mail').first().json.body?.confirm!==true)) return [{json:{ok:false,error:'Accès refusé.'}}];\nif(action==='refresh'){\n const body=$('Agent Mail').first().json.body;\n if(typeof body.expectedMailbox!=='string'||!body.expectedMailbox.trim()||body.expectedMailbox.length>254)return [{json:{ok:false,error:'Vérifiez la boîte Gmail.'}}];\n}\nreturn [{json:{allowed:true,action,scope:a.scope,uid:a.uid}}];"
       }
     },
     {
@@ -166,7 +166,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "const {scope,uid,action}=$('Autoriser le responsable').first().json;\nconst row=$input.all().map(i=>i.json).filter(r=>r.kind==='mail_link'&&r.scope===scope&&r.entity==='company').sort((a,b)=>b.id-a.id)[0];\nconst generation=row?JSON.parse(row.payload).generation:'';\nif(row&&!generation)throw Error('Association invalide.');\nconst r=$('Lister les boîtes').first().json;\nconst list=r.body?.connections;\nconst fail=[{json:{ok:false,error:'Vérification de la boîte impossible.'}}];\nif(r.statusCode!==200||!Array.isArray(list)||list.length>=100||list.some(c=>c?.tags?.organization_id!==scope||c.tags.application!=='cognalys-mail'||c.provider_config_key!=='google-mail'||!c.connection_id))return fail;\nconst current=list.filter(c=>(c.tags.mail_generation||'')===generation);\nconst revision=generation+'|'+current.map(c=>String(c.created||'')).sort().join('|');\nif(action==='disconnect'){\n if(!current.length||$('Agent Mail').first().json.body?.revision!==revision)return fail;\n const ids=[...new Set(current.map(c=>c.connection_id))];\n if(ids.some(id=>typeof id!=='string'||!/^[a-zA-Z0-9_-]{1,200}$/.test(id)))return fail;\n return [{json:{detach:true,scope,ids,generation:'g'+Date.now()+'_'+$execution.id}}];\n}\nconst selected=current.filter(c=>!c.errors?.length&&Number.isFinite(Date.parse(c.created))).sort((a,b)=>Date.parse(b.created)-Date.parse(a.created)||String(b.connection_id).localeCompare(String(a.connection_id)))[0];\nif(current.length||action==='status')return [{json:{ok:true,scope,generation,connected:!!current.length,revision,needsReconnect:!!current.length&&!selected,connectionId:selected?.connection_id,created:selected?.created}}];\nreturn [{json:{create:true,payload:{allowed_integrations:['google-mail'],tags:{end_user_id:uid,organization_id:scope,application:'cognalys-mail',...(generation?{mail_generation:generation}:{})}}}}];"
+        "jsCode": "const {scope,uid,action}=$('Autoriser le responsable').first().json;\nconst row=$input.all().map(i=>i.json).filter(r=>r.kind==='mail_link'&&r.scope===scope&&r.entity==='company').sort((a,b)=>b.id-a.id)[0];\nconst generation=row?JSON.parse(row.payload).generation:'';\nif(row&&!generation)throw Error('Association invalide.');\nconst r=$('Lister les boîtes').first().json;\nconst list=r.body?.connections;\nconst fail=[{json:{ok:false,error:'Vérification de la boîte impossible.'}}];\nif(r.statusCode!==200||!Array.isArray(list)||list.length>=100||list.some(c=>c?.tags?.organization_id!==scope||c.tags.application!=='cognalys-mail'||c.provider_config_key!=='google-mail'||!c.connection_id))return fail;\nconst current=list.filter(c=>(c.tags.mail_generation||'')===generation);\nconst revision=generation+'|'+current.map(c=>String(c.created||'')).sort().join('|');\nif(action==='disconnect'){\n if(!current.length||$('Agent Mail').first().json.body?.revision!==revision)return fail;\n const ids=[...new Set(current.map(c=>c.connection_id))];\n if(ids.some(id=>typeof id!=='string'||!/^[a-zA-Z0-9_-]{1,200}$/.test(id)))return fail;\n return [{json:{detach:true,scope,ids,generation:'g'+Date.now()+'_'+$execution.id}}];\n}\nconst selected=current.filter(c=>!c.errors?.length&&Number.isFinite(Date.parse(c.created))).sort((a,b)=>Date.parse(b.created)-Date.parse(a.created)||String(b.connection_id).localeCompare(String(a.connection_id)))[0];\nif(action==='refresh'){\n if(!selected)return fail;\n const expectedMailbox=$('Agent Mail').first().json.body.expectedMailbox.trim().toLowerCase();\n return [{json:{refresh:true,scope,ownerUid:uid,connectionId:selected.connection_id,created:selected.created,generation,expectedMailbox}}];\n}\nif(current.length||action==='status')return [{json:{ok:true,scope,generation,connected:!!current.length,revision,needsReconnect:!!current.length&&!selected,connectionId:selected?.connection_id,created:selected?.created}}];\nreturn [{json:{create:true,payload:{allowed_integrations:['google-mail'],tags:{end_user_id:uid,organization_id:scope,application:'cognalys-mail',...(generation?{mail_generation:generation}:{})}}}}];"
       }
     },
     {
@@ -782,6 +782,78 @@
       "parameters": {
         "jsCode": "const x=$('Vérifier le rattachement').first().json,row=$input.first().json;\nif(row.scope!==x.scope||row.kind!=='mail_profile'||row.entity!==(x.generation||'initial'))throw Error('Profil non enregistré.');\nconst data=JSON.parse(row.payload);\nreturn [{json:{ok:true,connected:true,revision:x.revision,email:data.mailboxAddress,labelReady:data.labelReady,needsReconnect:false}}];"
       }
+    },
+    {
+      "id": "84742a8f-4330-427a-ae88-2587ca691b60",
+      "name": "Relève demandée par le responsable ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1090,
+        560
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.refresh === true }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "3d3a84bc-9c2f-4f87-a864-9949b651ea5c",
+      "name": "Relever uniquement cette boîte",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1330,
+        760
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "KR3cjECnCO0C4Gcu"
+        },
+        "workflowInputs": {
+          "mappingMode": "passthrough",
+          "value": {}
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": false,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "3f9262cf-e564-4686-9946-10c7084264a0",
+      "name": "Retourner le bilan de relève",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1570,
+        760
+      ],
+      "parameters": {
+        "jsCode": "const r=$input.first()?.json||{};\nif(r.pollStatus==='busy')return [{json:{ok:true,busy:true}}];\nif(!['complete','partial'].includes(r.pollStatus)||!Number.isSafeInteger(r.processed)||r.processed<0||(r.pollStatus==='complete'&&!Number.isFinite(r.checkedAt))){\n return [{json:{ok:false,error:'Relève non confirmée. Vérifiez la connexion Gmail et le rapport avant de réessayer.'}}];\n}\nreturn [{json:{ok:true,busy:false,partial:r.pollStatus==='partial',processed:r.processed,checkedAt:r.checkedAt||null,pendingLabels:Number(r.pendingLabels)||0}}];"
+      }
     }
   ],
   "connections": {
@@ -891,7 +963,7 @@
       "main": [
         [
           {
-            "node": "Déconnexion confirmée ?",
+            "node": "Relève demandée par le responsable ?",
             "type": "main",
             "index": 0
           }
@@ -1045,6 +1117,35 @@
         [
           {
             "node": "Afficher la boîte associée",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Relève demandée par le responsable ?": {
+      "main": [
+        [
+          {
+            "node": "Relever uniquement cette boîte",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Déconnexion confirmée ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Relever uniquement cette boîte": {
+      "main": [
+        [
+          {
+            "node": "Retourner le bilan de relève",
             "type": "main",
             "index": 0
           }

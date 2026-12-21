@@ -9,7 +9,7 @@ if($input.all().length!==1 || !/^[a-f0-9]{64}$/.test(x.scope||'') ||
    !/^[A-Za-z0-9_-]{10,128}$/.test(x.ownerUid||'') ||
    typeof x.connectionId!=='string' || !x.connectionId || x.connectionId.length>200 ||
    !Number.isFinite(Date.parse(x.created||''))) throw Error('Boîte Nango invalide.');
-return [{json:{scope:x.scope,ownerUid:x.ownerUid,connectionId:x.connectionId,created:x.created,generation:x.generation||''}}];` } } });
+return [{json:{expectedMailbox:x.expectedMailbox||'',scope:x.scope,ownerUid:x.ownerUid,connectionId:x.connectionId,created:x.created,generation:x.generation||''}}];` } } });
 const profile = node({ type: 'n8n-nodes-base.httpRequest', version: 4.2,
   config: { name: 'Profil Gmail', onError: 'continueRegularOutput', parameters: {
     authentication:'genericCredentialType',genericAuthType:'httpHeaderAuth',
@@ -22,6 +22,7 @@ const checkProfile = node({ type:'n8n-nodes-base.code',version:2,
 const r=$input.first().json,x=$('Contrôler le rattachement').first().json;
 const address=String(r.body?.emailAddress||'').trim().toLowerCase();
 if(r.statusCode!==200 || !/^[^ @]+@[^ @]+[.][^ @]+$/.test(address)) throw Error('Profil Gmail indisponible.');
+if(x.expectedMailbox&&address!==x.expectedMailbox)throw Error('La boîte a changé. Vérifiez la connexion Gmail.');
 const mailboxId=address==='cognalysintelligence@gmail.com'?'gmail-cognalys-admin':address;
 return [{json:{...x,mailboxAddress:address,mailboxId}}];`}}});
 const cursor = node({ type:'n8n-nodes-base.dataTable',version:1,
@@ -181,9 +182,30 @@ data.pending=data.pending.filter(id=>!accepted.has(id));
 data.labelled=[...new Set([...data.labelled,...accepted])].slice(-300);
 return [{json:{...row,payload:JSON.stringify(data)}}];`}}});
 
-export default workflow('cognalys-nango-mailbox','COGNALYS V2 - Gmail Nango - Collecter une boîte')
- .add(start).to(validate).to(profile).to(checkProfile).to(cursor).to(scan).to(list).to(ids)
+const reserve = node({type:"n8n-nodes-base.dataTable",version:1.1,config:{name:"Réserver la relève",parameters:{"resource":"row","dataTableId":{"__rl":true,"mode":"id","value":"8aCc7MSHqBrdBtGH"},"operation":"insert","columns":{"mappingMode":"defineBelow","value":{"scope":expr("{{ $json.scope }}"),"kind":"mail_poll_lock","entity":expr("{{ $json.connectionId }}"),"requestId":expr("{{ String($execution.id) }}"),"payload":expr("{{ JSON.stringify({started:Date.now()}) }}")},"schema":[{"id":"scope","displayName":"scope","type":"string","display":true,"required":false},{"id":"kind","displayName":"kind","type":"string","display":true,"required":false},{"id":"entity","displayName":"entity","type":"string","display":true,"required":false},{"id":"requestId","displayName":"requestId","type":"string","display":true,"required":false},{"id":"payload","displayName":"payload","type":"string","display":true,"required":false}]},"options":{}}}});
+const leases = node({type:"n8n-nodes-base.dataTable",version:1.1,config:{name:"Lire les réservations de la boîte",parameters:{"resource":"row","dataTableId":{"__rl":true,"mode":"id","value":"8aCc7MSHqBrdBtGH"},"operation":"get","matchType":"allConditions","filters":{"conditions":[{"keyName":"scope","keyValue":expr("{{ $json.scope }}")},{"keyName":"kind","keyValue":"mail_poll_lock"},{"keyName":"entity","keyValue":expr("{{ $json.entity }}")}]},"returnAll":true}}});
+const winner = node({type:"n8n-nodes-base.code",version:2,config:{name:"Éviter deux relèves simultanées",parameters:{jsCode:`const box=$('Vérifier le profil').first().json, mine=$('Réserver la relève').first().json;
+const active=$input.all().map(i=>i.json).filter(r=>r.kind==='mail_poll_lock'&&r.scope===box.scope&&r.entity===box.connectionId&&Date.now()-JSON.parse(r.payload).started<300000).sort((a,b)=>a.id-b.id);
+if(!mine.id||!active.some(r=>r.id===mine.id))throw Error('Réservation de relève non confirmée.');
+return [{json:{...box,busy:active[0].id!==mine.id}}];`}}});
+const busy = ifElse({version:2.2,config:{name:"Relève déjà en cours ?",parameters:{"conditions":{"options":{"caseSensitive":true,"typeValidation":"strict","version":2},"conditions":[{"leftValue":expr("{{ $json.busy === true }}"),"operator":{"type":"boolean","operation":"true","singleValue":true}}],"combinator":"and"},"options":{}}}});
+const release = node({type:"n8n-nodes-base.dataTable",version:1.1,config:{name:"Libérer la relève",alwaysOutputData:true,parameters:{"resource":"row","dataTableId":{"__rl":true,"mode":"id","value":"8aCc7MSHqBrdBtGH"},"operation":"deleteRows","matchType":"allConditions","filters":{"conditions":[{"keyName":"kind","keyValue":"mail_poll_lock"},{"keyName":"scope","keyValue":expr("{{ $('Réserver la relève').first().json.scope }}")},{"keyName":"entity","keyValue":expr("{{ $('Réserver la relève').first().json.entity }}")},{"keyName":"requestId","keyValue":expr("{{ $('Réserver la relève').first().json.requestId }}")}]},"options":{}}}});
+const report = node({type:"n8n-nodes-base.code",version:2,config:{name:"Confirmer la relève Gmail",parameters:{jsCode:`if($('Éviter deux relèves simultanées').first().json.busy)return [{json:{pollStatus:'busy'}}];
+const row=$('Enregistrer le curseur').first().json;
+const box=$('Vérifier le profil').first().json;
+if(row.kind!=='mail_cursor'||row.scope!==box.scope||row.entity!==box.connectionId)throw Error('Relevé absent.');
+const data=JSON.parse(row.payload);
+if(data.mailboxId!==box.mailboxId||data.generation!==box.generation||!data.attemptAt)throw Error('Boîte modifiée.');
+const processed=$('Traiter dans le moteur existant').isExecuted?$('Traiter dans le moteur existant').all().filter(i=>i.json.ok===true&&!i.json.replayed).length:0;
+return [{json:{pollStatus:data.partial?'partial':'complete',processed,checkedAt:data.checkedAt||null,pendingLabels:data.pending?.length||0}}];`}}});
+
+// Restreindre les workflows appelants à la collecte planifiée et à la connexion Gmail privée.
+export default workflow('cognalys-nango-mailbox','COGNALYS V2 - Gmail Nango - Collecter une boîte', {callerPolicy:'workflowsFromAList',callerIds:'PwqKWqty3RBrMsX3,jbvsLNvOfpuhVGK7'})
+ .add(start).to(validate).to(profile).to(checkProfile).to(reserve).to(leases).to(winner)
+ .to(busy.onTrue(release).onFalse(cursor))
+ .add(cursor).to(scan).to(list).to(ids)
  .to(hasMessage.onTrue(get.to(parse).to(process).to(finish)).onFalse(finish))
  .add(finish).to(hasLabels.onTrue(listLabels.to(locate).to(needsCreate.onTrue(createLabel.to(labelBatch)).onFalse(labelBatch))).onFalse(save))
  .add(labelBatch).to(canApply.onTrue(applyLabel.to(confirmLabel)).onFalse(confirmLabel))
- .add(confirmLabel).to(save);
+ .add(confirmLabel).to(save)
+ .add(save).to(release).to(report);

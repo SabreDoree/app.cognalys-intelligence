@@ -32,6 +32,10 @@ for(const row of rows.sort((a,b)=>Number(a.id)-Number(b.id))){if(row.kind!=='mai
  const plan=bundle.draftPlan;
  const cfg=prefs.get(row.scope);
  const info=plan?.type==='information';
+ if(!['information','reply','question'].includes(plan?.type))continue;
+ if(plan.type==='question'&&cfg?.questionMode==='off')continue;
+ if(plan.type==='reply'&&plan.delivery!=='gmail')continue;
+ if(plan.type!=='reply'&&!['auto','review'].includes(plan.delivery))continue;
  const trackId=JSON.stringify([bundle.generation||'',bundle.mailboxId,bundle.threadId]);
  const control=controls.get(row.scope+'|'+trackId);
  if(control?.state==='paused'||(control?.id||0)!==(bundle.trackVersion||0))continue;
@@ -102,6 +106,8 @@ return mine.filter(item=>{
  const c=controls.get(r.scope+'|'+t.trackId);
  if(c?.state==='paused'||(c?.id||0)!==(t.trackVersion||0))return false;
  if(t.plan.type==='information')return cfg?.informationMode!=='off'&&(!t.send||t.plan.delivery==='review'||cfg?.informationMode==='auto');
+ if(t.plan.type==='reply')return cfg?.reply===true&&!t.send&&t.plan.delivery==='gmail';
+ if(t.plan.type!=='question'||cfg?.ask===false||cfg?.questionMode==='off')return false;
  if(t.plan.mixed&&t.send&&t.plan.delivery==='auto'&&cfg?.informationMode!=='auto')return false;
  return !t.send||(t.plan.type==='question'&&cfg?.ask!==false&&(t.plan.delivery==='review'||(cfg?.questionMode==='auto'&&cfg.ask===true)));
 }).map((item,i)=>{const row=item.json,t=tasks.get(row.scope+'|'+row.entity),p=t?.plan;
@@ -138,7 +144,7 @@ const result=node({type:'n8n-nodes-base.code',version:2,config:{name:'Confirmer 
 return $input.all().map((item,i)=>{
  const r=item.json,p=plans[i]?.json;
  if(!p)throw Error('Message absent.');
- let body=r.body;try{if(typeof body==='string')body=JSON.parse(body)}catch{}
+ let body=r.body??r.data;try{if(typeof body==='string')body=JSON.parse(body)}catch{}
  const ok=[200,201].includes(r.statusCode)&&typeof body?.id==='string'&&!!body.id;
  const status=ok?(p.send?'sent':'created'):'unknown';
  return {json:{scope:p.scope,kind:'mail_draft_result',entity:p.messageKey,requestId:'',payload:JSON.stringify({status,draftId:status==='created'?body.id:undefined,messageId:status==='created'?body?.message?.id:status==='sent'?body.id:undefined,httpStatus:Number.isInteger(r.statusCode)?r.statusCode:null,createdAt:new Date().toISOString()})},pairedItem:{item:i}};
